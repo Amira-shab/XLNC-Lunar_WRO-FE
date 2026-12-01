@@ -18,7 +18,7 @@ Our team distributed engineering tasks according to specialization to ensure dee
 <br>
 
 ![Our Team](docs/team.JPG)
-
+![Funny team](docs/fun.JPG)
 ---
 
 ## 🛠 2. Mobility & Mechanical Design
