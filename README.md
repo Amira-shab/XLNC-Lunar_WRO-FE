@@ -13,7 +13,7 @@ Our engineering approach focuses on **ultra-compact packaging, high-agility mobi
    - [1.2 Key Engineering Innovations & Unique Features](#12-key-engineering-innovations--unique-features)
    - [1.3 Team & Responsibilities](#13-team--responsibilities)
    - [1.4 Robot & Team Gallery](#14-robot--team-gallery)
-   - [1.5 Performance Videos](#15-
+   - [1.5 Performance Videos](#15-performance-videos)
 2. [Mobility Management](#2-mobility-management)
    - [2.1 Drive System: LEGO EV3 vs. Spike Prime Motor Analysis](#21-drive-system-lego-ev3-vs-spike-prime-motor-analysis)
    - [2.2 Steering System: Compact Small Motor & 70° Parallel Geometry](#22-steering-system-compact-small-motor--70-parallel-geometry)
@@ -239,5 +239,5 @@ Our current codebase addresses real-world failure modes on the competition mat b
 Our repository organizes visual documentation, mechanical schematics, and MicroPython/Pybricks control modules so the complete robot setup can be reviewed and reproduced cleanly.
 
 * **Documentation & Media (`docs/`):** Stores team photos, V1 and V2 robot photos, suspension and steering references, custom soldering visuals, and camera framing assets.
-* **Source Modules (`src/`):** Separates robot initialization (`Robot.py`), non-blocking action primitives (`Action.py`), sensor and telemetry loops (`Sensors.py`, `Telemetry.py`), motion routines (`Movements.py`), and round entry points (`Open.py`, `main2.py`), alongside experimental or parking modules (`Open_Vova.py`, `obst2.py`, `Parking.py`, `Main_park.py`).
+* **Source Modules (`src/`):** Separates robot initialization (`Robot.py`), non-blocking action primitives (`Action.py`), sensor and telemetry loops (`Sensors.py`, `Telemetry.py`), motion routines (`Movements.py`), and round entry points (`Open.py`, `main2.py`)
 
