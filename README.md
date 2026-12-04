@@ -61,7 +61,7 @@ To stand out in tight track sections and parallel parking maneuvers while keepin
 
 ![Funny Team](docs/fun.JPG)
 
-![Current Robot](docs/robot.JPG)
+![Current Robot](docs/robot_photo.JPG)
 
 ### 1.5 Performance Videos
 
