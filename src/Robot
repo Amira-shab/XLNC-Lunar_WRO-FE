@@ -55,11 +55,13 @@ class Robot:
         self.coef = 42.8
 
         self.steer_motor = Motor(Smotor, Direction.CLOCKWISE, [1, 1], True, 5)
-        self.steer_motor.control.pid(4000, 1000, 300, 8, 15)
-        self.steer_limit = 45
+        self.steer_motor.control.pid(3500, 1000, 300, 8, 15)
+        self.steer_limit = 40
         self.current = 600
 
         self.finish_zone = [20, 0, 2]
         self.drive_to_finish = []
         self.finish_set = False
         self.reds = 0
+        self.dis = {}
+        self.route_memory = {}
