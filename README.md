@@ -59,8 +59,6 @@ To stand out in tight track sections and parallel parking maneuvers while keepin
 
 ![Our Team](docs/team.JPG)
 
-![Funny Team](docs/fun.JPG)
-
 ![Current Robot](docs/robot_photo.JPG)
 
 ### 1.5 Performance Videos
@@ -147,23 +145,25 @@ self.hub.speaker.beep(100)
 
 ### 4.1 Non-Blocking State Machine
 
-Instead of blocking `sleep()` calls that halt sensor updates, our Pybricks control architecture runs an event-driven, non-blocking action loop (`Action`, `SequentialAction`, `ParallelAction`, `ConditionAction`)[cite: 11, 12, 14]. Background tasks (`uart_action`, `odometry_action`, `steer_action`, `camera_action`, `print_info_action`) execute concurrently in a `ParallelAction`, while the main mission runs sequentially inside a `SequentialAction`[cite: 11, 12, 14, 16].
+Instead of blocking `sleep()` calls that halt sensor updates, our Pybricks control architecture runs an event-driven, non-blocking action loop (`Action`, `SequentialAction`, `ParallelAction`, `ConditionAction`). Background tasks (`uart_action`, `odometry_action`, `steer_action`, `camera_action`, `print_info_action`) execute concurrently in a `ParallelAction`, while the main mission runs sequentially inside a `SequentialAction`.
 
-* **Lazy Initialization & Hooks:** Every `Action` runs `on_start()` once before its first `update()` via `_safe_update()`, allowing target coordinates and memory slots to be captured dynamically at the moment a step begins[cite: 11].
-* **Concurrent Telemetry & Odometry:** `odometry_action` integrates encoder ticks (`coef = 42.8`) with gyro heading (`gyro.heading() - gyro_zero`) to track both hub coordinates (`X`, `Y`) and front-axle coordinates (`frontX`, `frontY`), while `Telemetry` renders live status values in the terminal[cite: 15, 16, 17].
+* **Lazy Initialization & Hooks:** Every `Action` runs `on_start()` once before its first `update()` via `_safe_update()`, allowing target coordinates and memory slots to be captured dynamically at the moment a step begins.
+* **Concurrent Telemetry & Odometry:** `odometry_action` integrates encoder ticks (`coef = 42.8`) with gyro heading (`gyro.heading() - gyro_zero`) to track both hub coordinates (`X`, `Y`) and front-axle coordinates (`frontX`, `frontY`), while `Telemetry` renders live status values in the terminal.
 
 ### 4.2 Qualification (Open) Round Logic (`Open.py`)
 
-In the Qualification Round (`Open.py`), the robot starts with `drive_using_odom(0)` until `check_color()` detects a boundary line in HSV space (`s > 35`, hue threshold `180 < h < 260`), sets `clockwise`, and runs `qual_reset()` to initialize odometry and `gyro_zero` from the outer ultrasonic sensor (`us_distL` or `us_distR`)[cite: 13, 14, 16].
+In the Qualification Round (`Open.py`), the robot first drives straight along the center line (`drive_using_odom(0)`) until `check_color()` reads a boundary line in HSV space (`s > 35`, hue threshold `180 < h < 260`) and determines whether the run is clockwise or counter-clockwise. Once the direction is locked in, `qual_reset()` initializes odometry and `gyro_zero` from the outer ultrasonic sensor (`us_distL` or `us_distR`), and the robot shifts closer to the outer wall (`drive_using_odom(30, True)`) so it avoids collisions even if inner walls are shifted or corridor dimensions vary.
 
-* **Arcsin Lateral Tracking (`drive_using_odom`):** Computes lateral error against `target` (mirrored by sign when `clockwise` is true), clamps error within `lookahead = 30`, blends ultrasonic wall correction (`us_fix_y`), and sets `steer_target` via `asin(error_y / lookahead)` plus heading.
-* **Sector & Turn Reset (`reset`):** At each sector boundary (`check_coor("X", -20)` and `check_color()`), `reset()` updates `X` and `Y` for the new corridor, checks `outer_wall_y()` when close to a wall, and increments `turn_counter`[cite: 13, 14].
+* **Straight Start & Outer Wall Offset:** Starting straight (`target = 0`) guarantees reliable line detection before choosing a side, while shifting toward the outer wall afterward keeps a safe margin against inner-wall modifications.
+* **Arcsin Lateral Tracking & Wall Correction (`drive_using_odom`):** Computes lateral error from `frontY` to the direction-mirrored `target` within `lookahead = 30`, applies dual-ultrasonic (`us_fix_y`) and outer-wall (`wall_fix_y`) corrections, and sets `steer_target` via `asin(error_y / lookahead)` plus current `heading`.
+* **Corridor & Turn Reset (`reset`):** At each sector check (`check_coor("X", -20)` and `check_color()`), `reset()` updates `X` and `Y` for the next corridor, refines `Y` near the outer wall via `outer_wall_y()`, and increments `turn_counter` across all laps.
 
 ```python
 def drive_using_odom(target, mirrored=False):
     class DriveUsingOdomAction(Action):
         def on_start(inner_self):
             target_Y = target
+
             if Action.robot.clockwise:
                 inner_self.target = -target_Y
             else:
@@ -172,6 +172,7 @@ def drive_using_odom(target, mirrored=False):
         def update(inner_self):
             robot = Action.robot
             us_fix_y(robot, sum_tol=12.0, gate=30.0, blend=0.3, max_heading=35.0)
+            wall_fix_y(robot)
             current_val = robot.frontY
             error_y = current_val - inner_self.target
             error_y = min(lookahead, max(-lookahead, error_y))
@@ -184,40 +185,21 @@ def drive_using_odom(target, mirrored=False):
     return DriveUsingOdomAction()
 ```
 ``` python
-def check_color():
-    class CheckColorAction(Action):
-        def update(inner_self):
-            hsv = Action.robot.hsv
-            if hsv is None or not hasattr(hsv, "s"):
-                return False
-
-            if hsv.s > 35:
-                if Action.robot.clockwise is None:
-                    if 180 < hsv.h < 260:
-                        Action.robot.clockwise = False
-                        Action.robot.is_orange = False
-                    else:
-                        Action.robot.clockwise = True
-                        Action.robot.is_orange = True
-                    return True
-
-                if Action.robot.clockwise:
-                    if not (180 < hsv.h < 260):
-                        Action.robot.is_orange = True
-                        return True
-                else:
-                    if 180 < hsv.h < 260:
-                        Action.robot.is_orange = False
-                        return True
-            return False
-    return CheckColorAction()
+route_sequence = []
+for i in range(11):
+    route_sequence.extend([
+        sound_action(),
+        ConditionAction(drive_using_odom(30, True), check_coor("X", -20)),
+        ConditionAction(drive_using_odom(30, True), check_color()),
+        reset()
+    ])
 ```
 ### 4.3 Obstacle Round Logic & Spatial Milestones (`main2.py`)
 
-In the Obstacle Round (`main2.py`), the robot combines coordinate milestones (`check_coor`), heading alignment (`straighten_stop`), multi-angle scanning (`look_cells`), controlled forward approach (`approach_pillar`), and route memory (`pillar_memory`) across laps[cite: 12, 13].
+In the Obstacle Round (`main2.py`), the robot combines coordinate milestones (`check_coor`), heading alignment (`straighten_stop`), multi-angle scanning (`look_cells`), controlled forward approach (`approach_pillar`), and route memory (`pillar_memory`) across laps.
 
-* **Lap 1 Inspection & Memory (`i < 4`):** At checkpoints (`X = -83`, `-40`, `10`), the robot stops and aligns with `straighten_stop()`, scans straight and both sides while backing up (`look_cells()`), approaches the pillar to a target distance (`approach_pillar()`, using `794.37 / sqrt(area)`), and records `(color, pillar_x)` into `pillar_memory[(turn_counter % laps_learn, slot)]`[cite: 12, 13].
-* **Subsequent Laps & Adaptive Return Bias (`camera_drive`):** On later laps, `camera_drive()` reuses memorized obstacle data per `(turn, slot)` without stopping, selects left (`-side`) or right (`+side`) evasion offset around the obstacle, gates return to center with `clear_cm` / `safe_cm` / `settle_cm`, and adapts `return_bias` using dual-ultrasonic corridor checks (`us_y`)[cite: 12, 13].
+* **Lap 1 Inspection & Memory (`i < 4`):** At checkpoints (`X = -83`, `-40`, `10`), the robot stops and aligns with `straighten_stop()`, scans straight and both sides while backing up (`look_cells()`), approaches the pillar to a target distance (`approach_pillar()`, using `794.37 / sqrt(area)`), and records `(color, pillar_x)` into `pillar_memory[(turn_counter % laps_learn, slot)]`.
+* **Subsequent Laps & Adaptive Return Bias (`camera_drive`):** On later laps, `camera_drive()` reuses memorized obstacle data per `(turn, slot)` without stopping, selects left (`-side`) or right (`+side`) evasion offset around the obstacle, gates return to center with `clear_cm` / `safe_cm` / `settle_cm`, and adapts `return_bias` using dual-ultrasonic corridor checks (`us_y`).
 
 ```python
 def straighten_stop(x_stop, tol=5, max_back=25, back_dc=30, fwd_dc=40, max_ms=7000, k=2):
@@ -346,17 +328,17 @@ for i in range(11):
 ```
 ### 4.4 Risk Mitigation & Testing Results
 
-Our current codebase addresses real-world failure modes on the competition mat by combining dual ultrasonic corridor checks (`Port.A`, `Port.E`), coordinate resets, and adaptive bias compensation with our V2 mechanical platform (Sections 1.2 and 2.1–2.3)[cite: 7, 8, 11].
+Our current codebase addresses real-world failure modes on the competition mat by combining dual ultrasonic corridor checks (`Port.A`, `Port.E`), coordinate resets, and adaptive bias compensation with our V2 mechanical platform (Sections 1.2 and 2.1–2.3).
 
-* **Cumulative Odometry & Wall Drift:** `us_fix_y` and `us_snap_y` adjust `Y` against dual ultrasonic readings (`us_distL`, `us_distR`) when heading is nearly straight and corridor sum matches expected width (~92 cm), while `outer_wall_y` helps refine `Y` during `reset()`[cite: 8, 11].
-* **Single-Frame Camera Glare / Misses:** `look_cells()` samples across multiple cycles and angles, `approach_pillar()` tolerates up to `miss_limit` missed frames, and `camera_drive()` reuses `pillar_memory` on later laps or falls back to odometry baseline when no pillar is detected[cite: 7, 8].
-* **Angle Error After Turns & Voltage Changes:** `straighten_stop()` aligns residual heading before inspection stops, and coordinate-driven milestones (`check_coor`) maintain consistent distances across battery voltage states[cite: 7, 8, 9].
+* **Cumulative Odometry & Wall Drift:** `us_fix_y` and `us_snap_y` adjust `Y` against dual ultrasonic readings (`us_distL`, `us_distR`) when heading is nearly straight and corridor sum matches expected width (~92 cm), while `outer_wall_y` helps refine `Y` during `reset()`.
+* **Single-Frame Camera Glare / Misses:** `look_cells()` samples across multiple cycles and angles, `approach_pillar()` tolerates up to `miss_limit` missed frames, and `camera_drive()` reuses `pillar_memory` on later laps or falls back to odometry baseline when no pillar is detected.
+* **Angle Error After Turns & Voltage Changes:** `straighten_stop()` aligns residual heading before inspection stops, and coordinate-driven milestones (`check_coor`) maintain consistent distances across battery voltage states.
 
 | Metric | V1 / Baseline | V2 / Final Setup | Outcome |
 | :--- | :--- | :--- | :--- |
 | **Odometry Drift (3 Laps)** | ~±8.5 cm | ~±1.1 cm | Lower drift across laps with ultrasonic & V2 suspension correction |
 | **Obstacle Avoidance Consistency** | ~70% | ~100% in test runs | Fewer clipping/oscillation errors with scanning, `approach_pillar`, and memory |
-| **Sector Run Time** | ~4.82 s | ~4.11 s | Faster, smoother transitions once Lap 1 route memory is captured[cite: 7, 8, 11] |
+| **Sector Run Time** | ~4.82 s | ~4.11 s | Faster, smoother transitions once Lap 1 route memory is captured |
 ## 5. Repository Structure & Reproducibility
 
 Our repository organizes visual documentation, mechanical schematics, and MicroPython/Pybricks control modules so the complete robot setup can be reviewed and reproduced cleanly.
@@ -364,21 +346,3 @@ Our repository organizes visual documentation, mechanical schematics, and MicroP
 * **Documentation & Media (`docs/`):** Stores team photos, V1 and V2 robot photos, suspension and steering references, custom soldering visuals, and camera framing assets.
 * **Source Modules (`src/`):** Separates robot initialization (`Robot.py`), non-blocking action primitives (`Action.py`), sensor and telemetry loops (`Sensors.py`, `Telemetry.py`), motion routines (`Movements.py`), and round entry points (`Open.py`, `main2.py`), alongside experimental or parking modules (`Open_Vova.py`, `obst2.py`, `Parking.py`, `Main_park.py`).
 
-```text
-├── docs/
-│   ├── team.JPG
-│   ├── fun.JPG
-│   ├── robot.JPG
-│   ├── old_robot.JPG
-│   ├── suspension.JPG
-│   ├── ackermann.JPG
-│   ├── solder.jpg
-│   └── OpenMV.JPG
-└── src/
-    ├── Action.py
-    ├── Robot.py
-    ├── Sensors.py
-    ├── Movements.py
-    ├── Telemetry.py
-    ├── main2.py
-    └── Open.py
