@@ -6,9 +6,12 @@ from Telemetry import Telemetry
 from pybricks.parameters import Port
 
 
+# Clear the console
 print("\x1b[H\x1b[2J", end="")
 
 
+# Hub ports: D = drive motor, C = steering motor, B = color sensor (floor lines),
+# F = camera (not used in this program), A / E = left / right ultrasonic sensors
 dMotor = Port.D
 sMotor = Port.C
 color = Port.B
@@ -18,10 +21,13 @@ rightUltrasonic = Port.E
 telemetry = Telemetry(100)
 
 
+# Create the robot and share it with all actions (they reach it through Action.robot)
 myrobot = Robot(telemetry, dMotor, sMotor, camera, color, leftUltrasonic, rightUltrasonic)
 Action.set_robot(myrobot)
 
 
+# START: drive at full speed along the lane center until the color sensor sees the first corner line
+# (this also decides clockwise / counter-clockwise), then set the position with qual_reset()
 start_sequence = [
     set_speed(100),
     ConditionAction(drive_using_odom(0), check_color()), 
@@ -29,6 +35,10 @@ start_sequence = [
 ]
 
 
+# ROUTE: 11 straights, there are no pillars in this program. Each straight:
+#  1) beep, 2) drive along Y = 25 (mirrored automatically for clockwise) until X > -20,
+#  3) keep driving along the same line until the color sensor sees the next corner line,
+#  4) reset() converts the coordinates and the gyro zero for the next straight.
 route_sequence = []
 for i in range(11):
     route_sequence.extend([
@@ -39,6 +49,7 @@ for i in range(11):
 ])
 
 
+# FINISH: beep, drive along the same line until X > -10 and stop
 finish_sequence = [
     sound_action(),
     ConditionAction(drive_using_odom(25, True), check_coor("X", -10)), 
@@ -46,9 +57,12 @@ finish_sequence = [
 ]
 
 
+# The whole run as one list of actions
 final_qual_path = start_sequence + route_sequence + finish_sequence
 
 
+# Two things run together: the route (one action after another) and the background actions that
+# never finish: sensor reading, odometry, steering and telemetry
 actions = [
     SequentialAction(final_qual_path),
     ParallelAction([
@@ -60,6 +74,7 @@ actions = [
 ]
 
 
+# Main loop: call update() on every action over and over; finished ones are removed
 while actions:
     for action in actions[:]:
         if action.update():
