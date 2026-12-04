@@ -63,8 +63,8 @@ To stand out in tight track sections and parallel parking maneuvers while keepin
 
 ### 1.5 Performance Videos
 
-* **Qualification (Open) Round (`Open.py`):** *[Video link to be added — Qualification Round run]*
-* **Obstacle Round (`main2.py`):** *[Video link to be added — Obstacle Round run & route memory]*
+* **Qualification (Open) Round (`Open.py`):** [XLNC Lunar Open challenge WRO FE 2026](https://youtu.be/7wAf_9aIML0)
+* **Obstacle Round (`main2.py`):** [XLNC Lunar Obstacle challenge WRO FE 2026](https://youtu.be/FKdRUjKvCwU)
 ---
 
 ## 2. Mobility Management
@@ -194,137 +194,32 @@ for i in range(11):
         reset()
     ])
 ```
-### 4.3 Obstacle Round Logic & Spatial Milestones (`main2.py`)
+### 4.3 Obstacle Challenge Logic (`main2.py`)
 
-In the Obstacle Round (`main2.py`), the robot combines coordinate milestones (`check_coor`), heading alignment (`straighten_stop`), multi-angle scanning (`look_cells`), controlled forward approach (`approach_pillar`), and route memory (`pillar_memory`) across laps.
+In the Obstacle Challenge (`main2.py`), the robot first reads the initial track line with `check_color()` to determine the travel direction, advances along the corridor via `odom_by_dir(-28, 28)` to `X = 85`, and initializes odometry and `gyro_zero` with `qual_reset()`. Before each straight scanning section, the robot rounds the corner with a wide arc (`drive_using_odom(33)` toward `X = 85` followed by `reset()`) so it has space to stabilize its heading, align laterally, and enter the next straight segment centered.
 
-* **Lap 1 Inspection & Memory (`i < 4`):** At checkpoints (`X = -83`, `-40`, `10`), the robot stops and aligns with `straighten_stop()`, scans straight and both sides while backing up (`look_cells()`), approaches the pillar to a target distance (`approach_pillar()`, using `794.37 / sqrt(area)`), and records `(color, pillar_x)` into `pillar_memory[(turn_counter % laps_learn, slot)]`.
-* **Subsequent Laps & Adaptive Return Bias (`camera_drive`):** On later laps, `camera_drive()` reuses memorized obstacle data per `(turn, slot)` without stopping, selects left (`-side`) or right (`+side`) evasion offset around the obstacle, gates return to center with `clear_cm` / `safe_cm` / `settle_cm`, and adapts `return_bias` using dual-ultrasonic corridor checks (`us_y`).
+* **Alignment & Multi-Angle Scanning (`straighten_stop` & `look_cells`):** At a stop point, `straighten_stop` aligns the robot, and `look_cells` sweeps slightly left and right while sampling the camera so small heading or alignment errors do not cause missed pillars.
+* **Three Stop Variations (Non-Adjacent Pillar Rule):** Because two pillars cannot be placed in adjacent rows along a section, the robot skips the neighboring check after detecting a pillar:
+  * **Variation 1 (Pillar at Row 1):** Stops at row 1, detects and avoids the pillar (`camera_drive`), skips row 2 (no adjacent pillar can be placed right next to row 1), and stops at row 3 to scan with left/right sweeps before proceeding.
+  * **Variation 2 (Clear at Row 1, Pillar at Row 2):** Checks row 1 and finds nothing, moves to row 2, detects and avoids the pillar, and skips stopping at row 3 (since a pillar at row 2 rules out a pillar at row 3), continuing toward the turn.
+  * **Variation 3 (Clear at Rows 1 & 2, Check at Row 3):** Finds nothing at row 1 and nothing at row 2, then stops at row 3 to scan—avoiding if a pillar is detected or driving straight if the path is clear.
+* **Distance Filtering, Route Memory & Parking:** `approach_pillar` and `camera_drive` estimate distance from bounding area (`794.37 / sqrt(area)` adjusted by camera angle and heading), ignore distant readings beyond the threshold (`> 20`), record detections in `pillar_memory` during early laps (`i < 4`) to accelerate later laps (`i >= 4`), and transition through `finish_sequence` into `park_sequence()`.
 
 ```python
-def straighten_stop(x_stop, tol=5, max_back=25, back_dc=30, fwd_dc=40, max_ms=7000, k=2):
-    class StraightenStop(Action):
-        def on_start(inner_self):
-            bot = Action.robot
-            inner_self.timer = StopWatch()
-            inner_self.enc0 = bot.drive_motor.angle()
-            inner_self.phase = 1 if abs(wrap_angle(bot.heading)) > tol else 2
-            inner_self.moving_fwd = False
-            if inner_self.phase == 1:
-                bot.drive_motor.dc(-back_dc)
-
-        def update(inner_self):
-            bot = Action.robot
-            h = wrap_angle(bot.heading)
-
-            if inner_self.phase == 1:
-                back_cm = abs(bot.drive_motor.angle() - inner_self.enc0) / bot.coef
-                if abs(h) <= tol or back_cm >= max_back or inner_self.timer.time() > max_ms:
-                    inner_self.phase = 2
-                    inner_self.timer = StopWatch()
-                    bot.drive_motor.stop()
-                    bot.steer_target = 0
-                    return False
-                bot.steer_target = -k * h
-                return False
-
-            if bot.frontX > x_stop or inner_self.timer.time() > max_ms:
-                bot.drive_motor.run(0)
-                bot.drive_motor.stop()
-                us_snap_y(bot)
-                return True
-            if not inner_self.moving_fwd:
-                bot.drive_motor.dc(fwd_dc)
-                inner_self.moving_fwd = True
-            us_fix_y(bot)
-            bot.steer_target = wrap_angle(h)
-            return False
-    return StraightenStop()
+start_sequence = [
+    set_speed(100),
+    ConditionAction(drive_using_odom(0), check_color()),
+    ConditionAction(odom_by_dir(-28, 28), check_coor("X", 85)),
+    qual_reset()
+]
 ```
 ``` python
-def approach_pillar(target_dist=17, max_fwd=16.0, dc=30, max_ms=4000, miss_limit=6):
-    class ApproachPillar(Action):
-        def on_start(inner_self):
-            bot = Action.robot
-            inner_self.enc0 = bot.drive_motor.angle()
-            inner_self.timer = StopWatch()
-            inner_self.misses = 0
-            inner_self.moving = False
-
-        def finish(inner_self):
-            bot = Action.robot
-            bot.drive_motor.stop()
-            bot.steer_target = 0
-            return True
-
-        def update(inner_self):
-            bot = Action.robot
-            fwd_cm = (bot.drive_motor.angle() - inner_self.enc0) / bot.coef
-            if fwd_cm >= max_fwd or inner_self.timer.time() > max_ms:
-                return inner_self.finish()
-            try:
-                raw = bot.camera.read(0)
-                color = raw[0] if raw else 0
-                area = raw[2] if raw else 0
-            except:
-                color, area = 0, 0
-            if color == 0 or not area or area <= 0:
-                inner_self.misses += 1
-                if (not inner_self.moving) or inner_self.misses >= miss_limit:
-                    return inner_self.finish()
-            else:
-                inner_self.misses = 0
-                dist = 794.37 / umath.sqrt(area)
-                if dist <= target_dist:
-                    return inner_self.finish()
-            h = wrap_angle(bot.heading)
-            bot.steer_target = max(-35, min(35, 2 * h))
-            if not inner_self.moving:
-                bot.drive_motor.dc(dc)
-                inner_self.moving = True
-            return False
-    return ApproachPillar()
-```
-``` python
-route_sequence = []
-for i in range(11):
-    if i < 4:
-        route_sequence.extend([
-            ConditionAction(drive_using_odom(0), check_coor("X", -83)),
-            straighten_stop(-83),
-            look_cells(),
-            approach_pillar(),
-            print_camera_color(),
-            wait_action(2000),
-            set_speed(100),
-            ConditionAction(camera_drive(end_x=-40), check_coor("X", -40)),
-            straighten_stop(-35),
-            look_cells(),
-            approach_pillar(),
-            print_camera_color(),
-            wait_action(2000),
-            set_speed(100),
-            ConditionAction(camera_drive(end_x=10), check_coor("X", 10)),
-            straighten_stop(15),
-            look_cells(),
-            approach_pillar(),
-            print_camera_color(),
-            wait_action(2000),
-            set_speed(100),
-            ConditionAction(camera_drive(end_x=80, exit_y=20, return_cm=35), check_color()),
-            ConditionAction(drive_using_odom(33), check_coor("X", 85)),
-            reset()
-        ])
-    else:
-        route_sequence.extend([
-            set_speed(100),
-            ConditionAction(drive_using_odom(0), check_coor("X", -83)),
-            ConditionAction(camera_drive(end_x=-40), check_coor("X", -40)),
-            ConditionAction(camera_drive(end_x=10), check_coor("X", 10)),
-            ConditionAction(camera_drive(end_x=80, exit_y=20, return_cm=37), check_color()),
-            ConditionAction(drive_using_odom(33), check_coor("X", 85)),
-            reset()
-        ])
+finish_sequence = [
+    ConditionAction(
+        action=drive_using_odom(0, True),
+        condition=check_coor("x", -30)),
+    stop() ]
+final_qual_path = start_sequence + route_sequence + finish_sequence
 ```
 ### 4.4 Risk Mitigation & Testing Results
 
