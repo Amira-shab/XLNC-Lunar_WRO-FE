@@ -7,13 +7,21 @@ from Robot import Robot
 import umath
 
 
+# Reads the hub's sensors on every loop and stores the values in the robot object:
+# heading from the gyro, both ultrasonic distances (cm) and the color sensor HSV.
+# Never finishes (always returns False), so it is run inside a ParallelAction.
 def uart_action():
     class UartAction(Action):
         def update(inner_self):
+            # Heading relative to the last reset point (gyro_zero is shifted at every corner)
             Action.robot.heading = Action.robot.gyro.heading() - Action.robot.gyro_zero
-            
+
+            # Ultrasonic sensors report mm, convert to cm
             Action.robot.us_distL = Action.robot.ultrasonicL.distance() / 10
             Action.robot.us_distR = Action.robot.ultrasonicR.distance() / 10
+            # Ignore the outer side: its reading is far away or jumps over the field edge,
+            # so anything above 100 cm is set to 0 ("no valid reading").
+            # Clockwise -> the outer side is left, counter-clockwise (or unknown) -> right.
             if Action.robot.clockwise:
                 if Action.robot.us_distL > 100:
                     Action.robot.us_distL = 0
@@ -23,34 +31,48 @@ def uart_action():
             Action.robot.hsv = Action.robot.color_sensor.hsv()
             return False
     return UartAction()
-    
+
+
+# Dead-reckoning: integrates the drive motor encoder along the current heading to
+# keep the robot's X, Y position up to date. Runs in parallel, never finishes.
 def odometry_action():
     class OdomAction(Action):
         def update(inner_self):
             bot = Action.robot
+            # Distance travelled since the previous call (encoder degrees -> cm)
             enc = bot.drive_motor.angle()
             bot.enc_change = enc - bot.enc_old
             bot.enc_old = enc
-            
+
             distance = bot.enc_change / bot.coef
-            
+
+            # Normalise heading to the range -180..180
             heading = (bot.heading + 180) % 360 - 180
-            
+
+            # Move the reference point along the heading
             bot.X += distance * umath.cos(umath.radians(heading))
             bot.Y += distance * umath.sin(umath.radians(heading))
 
+            # Front of the robot is 8 cm ahead of the reference point
             bot.frontX = bot.X + 8.0 * umath.cos(umath.radians(bot.heading))
             bot.frontY = bot.Y + 8.0 * umath.sin(umath.radians(bot.heading))
 
+            # Drift correction: when driving almost exactly straight (heading ~ 0) and the
+            # direction is known, recompute Y from the inner-side ultrasonic (walls are at Y = +-46).
+            # The correction is accepted only if it differs from the odometry by less than 4 cm,
+            # which filters out readings caused by pillars. A short beep signals a correction.
             if -0.1 < heading < 0.1 and bot.clockwise != None:
                     US_Y = bot.us_distL - 46.0 if bot.clockwise else 46.0 - bot.us_distR
                     if abs(US_Y - bot.Y) < 4:
                         bot.Y = US_Y
                         bot.hub.speaker.beep(400,10)
-            
-            return False  
+
+            return False
     return OdomAction()
 
+
+# Shows live debug values (position, ultrasonic distances, direction, camera data)
+# through the telemetry object. Runs in parallel, never finishes.
 def print_info_action():
     class PrintAction(Action):
         def update(inner_self):
@@ -62,15 +84,22 @@ def print_info_action():
             tel.set_live("Distance: ", bot.dis, "GREEN")
             tel.set_live("Camera: ", bot.camdata, "GREEN")
             tel.render()
-            return False  
+            return False
     return PrintAction()
 
+
+# Reads the packet from the OpenMV camera and stores it in robot.camdata as
+# [color, camX, area, sign height]: color 0 = nothing seen, 1 = green, 2 = red;
+# camX = horizontal pixel position of the pillar (0..320), area = its size in pixels.
+# Also stores the estimated distance to the pillar in robot.dis. Runs in parallel.
 def camera_action():
     class CameraAction(Action):
         def update(inner_self):
-    
+
+            # Accept the packet only if it looks valid, otherwise (or if the read fails)
+            # fall back to "nothing seen"
             try:
-                raw_data = Action.robot.camera.read(0) 
+                raw_data = Action.robot.camera.read(0)
                 if raw_data and isinstance(raw_data, (list, tuple)) and len(raw_data) >= 3:
                     Action.robot.camdata = raw_data
                 else:
@@ -78,21 +107,22 @@ def camera_action():
             except:
                 Action.robot.camdata = [0, 0, 0, 0]
                 return False
-                
+
             camdata = Action.robot.camdata
             if camdata[0] == 0:
                 return False
-                
+
             clr = camdata[0]
             camX = camdata[1]
             area = camdata[2]
+            # Distance to the pillar in cm from its apparent area (calibrated constant);
+            # pillars farther than 20 cm are treated as not seen
             distance = 794.37 / umath.sqrt(area)
             if distance > 20:
                 Action.robot.camdata = [0, 0, 0, 0]
             Action.robot.dis = distance
             robotX, robotY = Action.robot.X, Action.robot.Y
             heading = umath.radians(Action.robot.heading)
-            
+
             return False
     return CameraAction()
-
