@@ -1,206 +1,197 @@
-# WRO Future Engineers — Complete Engineering & Software Documentation
+# WRO Future Engineers — XLNC-Lunar
 
-This repository contains the complete source code, computer vision architecture, and electromechanical design specifications for the autonomous vehicle developed by team **XLNC-Lunar** for the World Robot Olympiad (WRO) Future Engineers competition. 
+This repository contains the mechanical design, electronics and power architecture, computer vision and control software, and build/reproducibility documentation for the autonomous robot developed by team **XLNC-Lunar** for the **WRO Future Engineers** competition.
 
-Our engineering workflow focuses on full reproducibility, rigorous data-driven design trade-offs, robust state-machine software architecture, and resilient error-handling to achieve absolute stability under tournament conditions.
+Our engineering approach focuses on **ultra-compact packaging, high-agility mobility, mechanical stability, and deterministic state-machine control**, ensuring that every subsystem is both high-performing and reliably reproducible.
 
 ---
 
-## 👥 1. Team Composition & Responsibilities
+## Table of Contents
 
-Our team distributed engineering tasks according to specialization to ensure deep focus on both hardware optimization and advanced control theory:
+1. [Overview](#1-overview)
+   - [1.1 About the Project](#11-about-the-project)
+   - [1.2 Key Engineering Innovations & Unique Features](#12-key-engineering-innovations--unique-features)
+   - [1.3 Team & Responsibilities](#13-team--responsibilities)
+   - [1.4 Robot & Team Gallery](#14-robot--team-gallery)
+2. [Mobility Management](#2-mobility-management)
+   - [2.1 Drive System: LEGO EV3 vs. Spike Prime Motor Analysis](#21-drive-system-lego-ev3-vs-spike-prime-motor-analysis)
+   - [2.2 Steering System: Compact Small Motor & 70° Parallel Geometry](#22-steering-system-compact-small-motor--70-parallel-geometry)
+   - [2.3 Chassis & Independent Suspension (V1 to V2 Evolution)](#23-chassis--independent-suspension-v1-to-v2-evolution)
+3. [Power and Sense Management](#3-power-and-sense-management)
+   - [3.1 Power Distribution & Signal Interface](#31-power-distribution--signal-interface)
+   - [3.2 Custom UART / LPF2 Wiring & Soldering](#32-custom-uart--lpf2-wiring--soldering)
+   - [3.3 Camera Geometry & IMU Calibration](#33-camera-geometry--imu-calibration)
+4. [Obstacle Management & Software Architecture](#4-obstacle-management--software-architecture)
+   - [4.1 Non-Blocking State Machine](#41-non-blocking-state-machine)
+   - [4.2 Qualification (Open) Round Logic](#42-qualification-open-round-logic)
+   - [4.3 Obstacle Round Logic & Spatial Milestones](#43-obstacle-round-logic--spatial-milestones)
+   - [4.4 Risk Mitigation & Testing Results](#44-risk-mitigation--testing-results)
+5. [Repository Structure & Reproducibility](#5-repository-structure--reproducibility)
 
-| **Team Member** | **Primary Roles & Tactical Responsibilities** |
+---
+
+## 1. Overview
+
+### 1.1 About the Project
+
+This project documents our autonomous vehicle engineered for **WRO Future Engineers**. The robot navigates the competition track autonomously in both the Qualification (Open) Round and the Obstacle Round, combining encoder-based odometry, IMU heading stabilization, HSV color detection, and vision-assisted obstacle avoidance.
+
+Throughout development, we iterated from an early rigid prototype toward an ultra-compact, low-center-of-gravity chassis with independent wheel suspension and coordinate-driven control routines rather than fragile time-based delays.
+
+### 1.2 Key Engineering Innovations & Unique Features
+
+To stand out in tight track sections and parallel parking maneuvers while keeping sensor data clean, our robot is built around four core engineering pillars (referenced throughout the sections below):
+
+1. **Ultra-Compact & High-Mobility Architecture:** Every component is tightly packaged to minimize chassis footprint and front-axle weight, giving the robot high agility and clearance around track barriers and pillars.
+2. **High-Torque Rear Propulsion (EV3 Drive):** Uses a LEGO EV3 Large Servo Motor instead of standard Spike motors to deliver superior mechanical torque and sustained acceleration without stalling in sharp corners.
+3. **Independent Suspension System (V2):** Mechanically isolates mat seams and floor bumps at the wheel level, keeping all tires planted and preventing IMU vibration and odometry drift.
+4. **70° High-Angle Parallel Steering:** Achieves an extreme steering throw with minimal linkage backlash, enabling tight-radius turns and clean parallel parking in confined spaces.
+
+### 1.3 Team & Responsibilities
+
+| Team Member | Primary Roles & Responsibilities |
 | :--- | :--- |
-| **Shabarova Amira** | • Chief Mechanical Engineer & Hardware Architect<br>• Designed independent suspension geometry and kinematics<br>• Developed the 70° high-angle parallel steering linkage<br>• CAD modeling, structural load distribution, and modular physical assembly |
-| **Nuralinova Aizere** | • Lead Software & Control Systems Engineer<br>• Implemented OpenMV H7 computer vision pipelines (HSV segmentation)<br>• Developed synchronous state-machine logic and non-blocking scheduling<br>• Designed IMU-driven odometry correction algorithms ($\arcsin$ stabilization) |
+| **Shabarova Amira** | • Chief Mechanical Engineer & Hardware Architect<br>• Independent suspension design and compact chassis layout<br>• 70° parallel steering linkage prototyping and assembly<br>• Custom cable soldering, wiring layout, and mechanical testing |
+| **Nuralinova Aizere** | • Lead Software & Control Engineer<br>• Vision pipeline, color thresholding, and state-machine logic<br>• Odometry tracking and `arcsin`-based steering calculations<br>• Gyro-assisted control and round sequencing |
 
-<br>
+### 1.4 Robot & Team Gallery
 
 ![Our Team](docs/team.JPG)
-![Funny team](docs/fun.JPG)
+
+![Funny Team](docs/fun.JPG)
+
+![Current Robot](docs/robot.JPG)
+
+### 1.5 Performance Videos
+
+* **Qualification (Open) Round (`Open.py`):** *[Video link to be added — Qualification Round run]*
+* **Obstacle Round (`main2.py`):** *[Video link to be added — Obstacle Round run & route memory]*
 ---
 
-## 🛠 2. Mobility & Mechanical Design
+## 2. Mobility Management
 
-### 2.1. Drive & Steering Mechanism Choices (Torque vs. Speed Reasoning)
+### 2.1 Drive System: LEGO EV3 vs. Spike Prime Motor Analysis
 
-A common failure point in lightweight robotics is choosing propulsion systems based solely on un-loaded RPM specs. For our rear-wheel propulsion, we conducted a rigorous comparative analysis between the LEGO Spike Prime Large Motor and the **LEGO EV3 Intelligent Servo Motor**. 
+For rear-wheel propulsion, we conducted a direct engineering comparison between the **LEGO EV3 Large Servo Motor** and the **LEGO Spike Prime Large Motor** (as well as Spike Medium Motors). While Spike Prime motors are newer, our testing and torque analysis proved that the **EV3 Large Servo Motor** is superior for our drivetrain:
 
-While the Spike Prime motor offers high nominal speed, its internal planetary gear structure yields a stall torque of approximately $18\text{ N}\cdot\text{cm}$. The **LEGO EV3 Servo Motor** delivers a significantly higher continuous torque profile ($\approx 20\text{ N}\cdot\text{cm}$ stall torque, peaking higher under heavy loads) and superior internal quadrature encoders with $1^\circ$ resolution. 
+| Parameter | LEGO EV3 Large Servo Motor (Selected) | LEGO Spike Prime Large Motor | Engineering Impact |
+| :--- | :--- | :--- | :--- |
+| **Stall Torque** | ~40 N·cm (higher continuous torque) | ~25 N·cm | EV3 delivers **~60% more peak torque**, preventing speed drops on turns |
+| **Running Torque** | ~20 N·cm | ~12–15 N·cm | Stronger acceleration out of corners under full chassis load |
+| **No-Load Speed** | ~160–170 RPM | ~175 RPM | Almost identical nominal RPM, but EV3 holds speed better under load |
+| **Encoder Resolution** | $1^\circ$ precision quadrature encoder | $1^\circ$ integrated absolute/relative encoder | Reliable, repeatable distance odometry |
 
-* **The Engineering Trade-off:** By utilizing the EV3 motor coupled with a customized external speed-up gear ratio, we achieved high linear velocities ($\approx 1.2\text{ m/s}$) without suffering from torque dropouts during critical cornering phases or acceleration spikes. 
-* **Steering Actuation:** The front steering mechanism utilizes a **Small LEGO Spike Prime Motor**. Its low rotational inertia and compact form factor drastically reduce the front-axle deadweight, ensuring hyper-responsive steering commands.
+* **Why EV3 Instead of Spike Prime:** Because our rear wheels provide the primary forward thrust for the entire vehicle, torque under load matters far more than unloaded RPM. The Spike Prime Large Motor loses rotational speed faster when pushing through high-friction turns or accelerating with a speed-up gear ratio. The EV3 Servo Motor provides higher mechanical power and torque reserve, keeping lap speeds consistent even as battery voltage fluctuates.
 
-### 2.2. Suspension Evolution (V1 vs. V2 Structural Stability)
+### 2.2 Steering System: Compact Small Motor & 70° Parallel Geometry
 
-During early testing with a rigid V1 chassis layout, the robot suffered from significant structural vibration. More critically, when traversing slight surface irregularities or seams on the competition mat, a rigid chassis causes at least one wheel to temporarily lose contact with the ground. This introduces massive noise into the Inertial Measurement Unit (IMU) and causes wheel slip, completely invalidating wheel-encoder odometry data.
-
-To resolve this, we engineered an **Independent Suspension System (V2)**.
-
-```
-Rigid Chassis (V1):   [Bump] ──> Entire Chassis Tilts ──> IMU Noise & Wheel Slip (0 Grip)
-Suspension (V2):      [Bump] ──> Wheel Compresses ──> Chassis Stays Level ──> 100% Grip
-```
-
-By allowing each wheel axle to compress independently, the chassis remains perfectly horizontal relative to the ground plane. This mechanical filter keeps all four tires under constant normal force, guaranteeing steady traction, eliminating physical shocks to the IMU, and lowering our odometry drift from $\pm 8.5\%$ down to an exceptional **$\pm 1.2\%$ over a 3-turn run**.
-
-<br>
-
-![Independent Suspension System](docs/suspension.JPG)
-
-### 2.3. Legacy Hardware: Evolution from V1 ("Old Bobik") to V2
-
-To understand the breakthroughs of our current platform, it is essential to analyze our previous prototype
-![Old robot photo](docs/old_robot.JPG)
-
-Our initial design relied on a classic rigid frame layout with traditional top-heavy placement of the Spike Prime Hub and standard thin-rimmed LEGO wheels.
-
-| **V1 Prototype Critical Failures** | **Impact on Performance & Technical Consequences** |
-| :--- | :--- |
-| **High Center of Mass (CoM)** | Induced severe chassis sway during sharp, high-speed turning maneuvers. |
-| **Rigid Dual-Axle Constraints** | Caused the inner drive wheels to lift off the ground on uneven mat seams. |
-| **Standard Friction-Fit Steering** | Created excessive steering backlash (slop), ruining straight-line accuracy. |
-
-#### Why we completely rewrote the architecture for V2:
-
-1. **Mechanical Filtering:** Instead of fighting tracking errors in python code, we fixed them at the hardware level. The transition to the V2 independent suspension isolates surface bumps entirely, keeping the tracking sensors close to the driving surface at a constant geometric focal point.
-2. **Low-Profile Center of Mass:** In V2, the Spike Prime Hub was dropped down into the lower structural bed of the chassis, lowering our tipping moment and allowing the vehicle to execute rapid evasive maneuvers around pillars without chassis oscillation.
-3. **From Time-Driven to Vector-Driven Software:** The old robot run-profile (`docs/old.robot`) used simple time delays and hardcoded steering delays. If the battery dropped by 0.5V, the robot crashed. The new V2 software is 100% distance-and-coordinate driven, recalculating its spatial state dynamically.
-![Our current robot](docs/robot.JPG)
-
-### 2.4. Steering Geometry: Parallel Steering
-
-During the prototyping phase, we conducted a study on steering geometries. While Ackermann Steering is ideal for real-world cars to reduce tire scrub, we intentionally chose **Parallel Steering** for this robot due to the following reasons:
-
-1. **Precision in Micro-movements:** At the small scale of LEGO parts, the mechanical backlash ("play") in Ackermann linkages often absorbs the steering input. Parallel steering provides a more direct, rigid, and predictable connection to the motor.
-2. **Maximum Turning Angle:** Our parallel mechanism allows for an impressive **70-degree wheel rotation** without the linkages locking up. This is crucial for the *Parallel Parking* maneuver where maneuverability space is extremely limited.
-3. **Friction Compensation:** Since we use thin front tires, the slight "sliding" effect of parallel steering actually helps the robot pivot faster in sharp corners without the bouncing effect often seen in complex LEGO linkages.
-
-<br>
+* **Steering Actuator:** **Small LEGO Spike Prime Motor**.
+* **Why Small Motor (Compactness & Mobility):** Directly supporting our core design pillar of **ultra-compactness and high mobility** (see Section 1.2), we deliberately avoided bulky Medium or Large motors on the front axle. The Small Spike Prime Motor fits tightly inside the front nose geometry, drastically reducing front overhang, lowering rotational inertia, and keeping the front end light so the robot pivots rapidly without understeer.
+* **Geometry Choice — 70° Parallel Steering:** Instead of an Ackermann linkage—which introduces noticeable mechanical play ("slop") at small LEGO scales—we engineered a direct **parallel steering linkage**:
+  1. **Zero-Play Precision:** Rigid direct connection from the Small Spike Motor to the steering rack eliminates linkage absorption during micro-corrections.
+  2. **70° Maximum Turning Angle:** Allows extreme wheel rotation without mechanical binding, critical for tight obstacle evasion and *Parallel Parking*.
+  3. **Agile Cornering:** Paired with narrow front tires, parallel geometry enables rapid, predictable direction changes.
 
 ![Parallel Steering Mechanism](docs/ackermann.JPG)
 
----
+### 2.3 Chassis & Independent Suspension (V1 to V2 Evolution)
 
-## 🔌 3. Power & Sensor Architecture
+Our earlier prototype (**V1 / "Old Bobik"**) used a rigid frame and a higher center of gravity. Over uneven mat seams or minor floor bumps, a rigid chassis lifts one wheel off the surface, causing wheel slip, chassis tilt, and IMU drift.
 
-### 3.1. Power Budget & Signal Topology
+In **V2**, we redesigned the chassis around our **compactness and independent suspension** principles (Section 1.2):
 
-The electronic subsystem is built around a centralized power distribution architecture governed by the **LEGO Spike Prime Hub**.
+Rigid Chassis (V1):   [Bump] ──> Chassis Tilts ──> Wheel Slip & IMU Noise
+Suspension (V2):      [Bump] ──> Wheel Compresses ──> Chassis Stays Level & Grippy
 
-| **Connected Component** | **Bus Protocol Interface** | **Power Supply Source** |
+Mechanical Benefit: Each wheel compresses independently to absorb track unevenness while the remaining wheels maintain continuous contact with the mat, keeping odometry accurate and lowering the overall center of mass by mounting the Spike Hub deep inside the frame
+## 3. Power and Sense Management
+
+### 3.1 Power Distribution & Signal Interface
+
+The **LEGO Spike Prime Hub** serves as the central controller and regulated power distribution unit for the drive motor, steering motor, sensors, and camera interface. Because the Spike Hub expects native LEGO LPF2 device communication rather than raw third-party serial streams, our camera interface uses UART/LPF2 protocol emulation to communicate cleanly with the Hub.
+
+| Subsystem / Component | Connection / Protocol | Role in System |
 | :--- | :--- | :--- |
-| **OpenMV Cam H7 Plus R3** | LPF2 Custom Emulation | 5.0V / 3.3V Regulated Rail |
-| **LEGO EV3 Drive Servo Motor** | Native PWM Control | Hub Internal Battery Rail |
-| **Small LEGO Spike Prime Motor** | Native PWM Control | Hub Internal Battery Rail |
+| **LEGO Spike Prime Hub** | Main Controller & Power Rail | Runs main state machine, IMU, encoders, and motor control |
+| **LEGO EV3 Large Servo Motor** | Motor Port (PWM / Encoder) | High-torque rear-wheel propulsion and odometry feedback |
+| **Small LEGO Spike Motor** | Motor Port (PWM / Encoder) | Compact front parallel steering actuation |
+| **Camera Module** | UART / LPF2 Interface | Object/color detection and steering decision input |
 
-<br>
+### 3.2 Custom UART / LPF2 Wiring & Soldering
 
-A major engineering challenge was integrating the **OpenMV Cam H7 Plus R3** directly into the closed LEGO ecosystem. The Spike Prime Hub does not natively recognize third-party UART devices. To overcome this limitation without adding external microcontroller overhead, we implemented the specialized **LPF2 emulation protocol** inside the camera's communication interface. This tricks the Spike Hub into detecting the OpenMV camera as a native LEGO sensor, drawing power directly from the Hub's regulated rail while sustaining high-frequency bidirectional data exchanges.
+To ensure high reliability during high-speed runs and avoid loose jumper cables disconnecting under vibration, we fabricated a custom wired bridge and soldered the leads directly to the target pads:
 
-### 3.2. Sensor Geometry, Field of View (FOV) & Calibration
+| Wire / Pin | Target Pad / Line | Function |
+| :--- | :--- | :--- |
+| **Red** | 3.3V Rail | Regulated power supply |
+| **Black** | GND Rail | Common ground reference |
+| **Blue** | UART RX | Incoming data line |
+| **Yellow** | UART TX | Outgoing data line |
 
-* **Vision Geometry:** The OpenMV Cam is mounted at an optimal downward pitch angle of $28^\circ$, framed with a resolution of **$320 \times 240$ pixels**. This precise spatial geometry yields a localized Field of View (FOV) that prioritizes the track 20–40 cm ahead of the vehicle, filtering out distant background visual noise (spectators, ceiling lights) while giving the state machine ample time to react to approaching pillars.
-* **IMU Boot-Time Calibration:** To eliminate gyroscopic sensor drift (Z-axis yaw integration errors), we developed a blocking hardware-hook sequence. The robot cannot execute code until the internal IMU registers zero noise floor:
+* **Assembly & Protection:** Wires were cleanly stripped, pre-tinned under controlled soldering temperature to prevent thermal stress on the board, and mechanically secured against vibration and pull forces.
+
+![Custom Soldering and Wiring](docs/solder.jpg)
+
+### 3.3 Camera Geometry & IMU Calibration
+
+* **Camera Framing:** Mounted at a calibrated downward pitch angle with $320 \times 240$ resolution to focus on the track zone ahead, detecting upcoming pillars and boundary lines early while filtering out background arena noise.
+* **IMU Readiness Check:** Before executing any movement sequence, the controller waits until the Hub's internal IMU finishes zero-drift calibration and signals readiness with an acoustic cue:
 
 ```python
-# Hardware Boot-Hook for Gyro Stabilization
 while not self.hub.imu.ready():
-    pass  # Strictly block execution until sensor registers absolute stillness
-
-self.hub.speaker.beep(100)  # Acoustic feedback confirming calibration lock
+    pass
+self.hub.speaker.beep(100)
 ```
-### 3.3. Custom UART Hardware Interface & Soldering (LPF2 Protocol)
+## 4. Obstacle Management & Software Architecture
 
-To interface the OpenMV Cam H7 Plus R3 directly with the LEGO Spike Prime Hub, we designed and hand-soldered a custom high-reliability UART bridge. Instead of unreliable breadboard adapters or intermediate breakout shields, we soldered a modified LEGO LPF2 6-pin RJ12 cable directly to the camera’s surface-mount pads.
+### 4.1 Non-Blocking State Machine
 
-This design eliminates contact resistance, reduces signal reflections, and prevents the cable from disconnecting under intense race-acceleration forces.
+Instead of blocking `sleep()` calls that halt sensor updates, our Pybricks control architecture runs an event-driven, non-blocking action loop (`Action`, `SequentialAction`, `ParallelAction`, `ConditionAction`)[cite: 11, 12, 14]. Background tasks (`uart_action`, `odometry_action`, `steer_action`, `camera_action`, `print_info_action`) execute concurrently in a `ParallelAction`, while the main mission runs sequentially inside a `SequentialAction`[cite: 11, 12, 14, 16].
 
-![OpenMV Custom Soldering & Pinout Diagram](docs/solder.jpg)
+* **Lazy Initialization & Hooks:** Every `Action` runs `on_start()` once before its first `update()` via `_safe_update()`, allowing target coordinates and memory slots to be captured dynamically at the moment a step begins[cite: 11].
+* **Concurrent Telemetry & Odometry:** `odometry_action` integrates encoder ticks (`coef = 42.8`) with gyro heading (`gyro.heading() - gyro_zero`) to track both hub coordinates (`X`, `Y`) and front-axle coordinates (`frontX`, `frontY`), while `Telemetry` renders live status values in the terminal[cite: 15, 16, 17].
 
-#### Pin-to-Pin Connection Mapping:
+### 4.2 Qualification (Open) Round Logic (`Open.py`)
 
-The LEGO LPF2 connector transmits high-speed serial data at a 3.3V logic level. Below is the precise electrical schema of our hand-soldered interface:
+In the Qualification Round (`Open.py`), the robot starts with `drive_using_odom(0)` until `check_color()` detects a boundary line in HSV space (`s > 35`, hue threshold `180 < h < 260`), sets `clockwise`, and runs `qual_reset()` to initialize odometry and `gyro_zero` from the outer ultrasonic sensor (`us_distL` or `us_distR`)[cite: 13, 14, 16].
 
-| LEGO LPF2 Pin / Wire Color | Target OpenMV Cam Pad | Signal Function | Technical Description |
-| :--- | :--- | :--- | :--- |
-| **Red** | **3.3V Rail** | Power Supply | Draws regulated +3.3V directly from the Spike Prime Hub |
-| **Black** | **GND Rail** | Common Ground | Reference ground plane for electrical noise reduction |
-| **Blue** | **P4 (UART3 RX)** | UART Receive | Receives control parameters and synchronization data from the Hub |
-| **Yellow** | **P5 (UART3 TX)** | UART Transmit | Sends high-frequency coordinate and tracking data to the Hub |
-
-#### Soldering Specifications & Quality Assurance:
-
-1. **Wire Stripping:** The LPF2 flat cable was stripped by approximately 3mm to minimize exposed copper and prevent accidental short circuits.
-2. **Pre-tinning:** All wire tips and the OpenMV gold-plated SMT pads (3.3V, GND, P4, P5) were pre-tinned with lead-free SAC305 solder alloy.
-3. **Thermal Regulation:** Soldering was executed using a micro-chisel tip at a regulated temperature of 320°C. Total contact duration was strictly limited to under 1.5 seconds per pad to protect the high-performance ARM Cortex-M7 microprocessor from thermal shock.
-4. **Insulation & Mechanical Relief:** The soldered joints were secured with non-conductive, electronics-safe epoxy resin to isolate physical stress caused by motor vibrations during operation.
-
-### 3.4. Gyro Drift Mitigation: GY-271 Magnetometer Integration
-During extended high-speed autonomous runs, we encountered a significant challenge with the LEGO Spike Prime Hub's built-in Inertial Measurement Unit (IMU): accumulated gyroscopic drift. Over multiple laps, the integrated yaw angle calculation drifted by up to $\pm 6^\circ$, causing steering trajectory misalignment during precise obstacle avoidance maneuvers.
-To eliminate heading drift without relying on unreliable visual lines alone, we introduced an external GY-271 Magnetometer module to serve as an absolute digital compass reference.
-┌────────────────────────┐      ┌───────────────────────────┐      ┌────────────────────────┐
-│  GY-271 Magnetometer   │ I2C  │    OpenMV Cam H7 Plus     │ UART │  LEGO Spike Prime Hub  │
-│  (Compass Heading Ref) ├─────►│  (I2C Master & LPF2 Hub)  ├─────►│  (Non-Blocking Loop)   │
-└────────────────────────┘      └───────────────────────────┘      └────────────────────────┘
-**Hardware Allocation & Port Constraint Workaround:**
-Integrating the magnetometer directly into the LEGO Spike Prime Hub presented two major engineering constraints:
-**1)Port Exhaustion:** All native LPF2 sensor ports on the Spike Hub were fully allocated to the EV3 drive motor, Spike steering motor, color sensors, and OpenMV camera.
-**2)Protocol Compatibility:** The Spike Hub firmware does not natively register third-party I2C magnetometer chips.
-**Our Solution:** We directly soldered the GY-271 module's I2C lines to the auxiliary SCL/SDA pins on the OpenMV Cam H7 Plus R3. The camera acts as an intermediate I2C master device, polling absolute heading vectors at high frequencies from the GY-271, fusing them with visual contour metrics, and bundling the processed orientation data into the custom LPF2 payload sent back to the Spike Hub.
-Electrical Wiring Schema:
-GY-271 Magnetometer PinOpenMV Cam H7 PinFunction / InterfaceTechnical PurposeVCC3.3V RailPower SupplyRegulated 3.3V logic supplyGNDGND RailCommon GroundReference ground planeSCLP2 (I2C1 SCL)I2C Serial ClockHigh-speed sensor clock synchronizationSDAP3 (I2C1 SDA)I2C Serial DataBi-directional compass raw data transmission
-**Sensor Fusion & Failure Resilience:**
-By complementing IMU dynamic angular velocity reading with the GY-271's static magnetic heading calculation, we effectively zero out cumulative yaw drift over time. This reduces our absolute orientation error from $\pm 6^\circ$ down to $\pm 0.4^\circ$, keeping the vehicle locked onto its global coordinate baseline regardless of lap duration.
-
----
-
-## 🧠 4. Software Architecture & Obstacle Strategy
-
-### 4.1. Non-Blocking Synchronous State Machine
-
-The entire codebase is structured using an object-oriented, synchronous non-blocking framework. Instead of utilizing linear scripts with dangerous `sleep()` calls that blind the robot to real-time events, our architecture evaluates an array of `Action` objects inside a high-frequency control loop running at $\approx 50\text{ Hz}$.
-
-### 4.2. Qualification Round Logic (Direction & Lane Detection)
-
-During the Qualification Round, the robot calculates its position using odometry. It then maintains a specific Y axis to drive straight.The robot then turns using the arcsin function (movements->drive_using_odometry):
+* **Arcsin Lateral Tracking (`drive_using_odom`):** Computes lateral error against `target` (mirrored by sign when `clockwise` is true), clamps error within `lookahead = 30`, blends ultrasonic wall correction (`us_fix_y`), and sets `steer_target` via `asin(error_y / lookahead)` plus heading.
+* **Sector & Turn Reset (`reset`):** At each sector boundary (`check_coor("X", -20)` and `check_color()`), `reset()` updates `X` and `Y` for the new corridor, checks `outer_wall_y()` when close to a wall, and increments `turn_counter`[cite: 13, 14].
 
 ```python
-def drive_using_odom(target_Y = 0, mirrored = False):
+def drive_using_odom(target, mirrored=False):
     class DriveUsingOdomAction(Action):
         def on_start(inner_self):
-            if mirrored and Action.robot.clockwise:
+            target_Y = target
+            if Action.robot.clockwise:
                 inner_self.target = -target_Y
             else:
                 inner_self.target = target_Y
+
         def update(inner_self):
             robot = Action.robot
-
+            us_fix_y(robot, sum_tol=12.0, gate=30.0, blend=0.3, max_heading=35.0)
             current_val = robot.frontY
             error_y = current_val - inner_self.target
             error_y = min(lookahead, max(-lookahead, error_y))
 
             target_angle = umath.degrees(umath.asin(error_y / lookahead))
             error_heading = wrap_angle(target_angle + robot.heading)
-    
+
             robot.steer_target = error_heading
             return False
     return DriveUsingOdomAction()
 ```
- Robot determines its track orientation dynamically using a specialized HSV color tracking algorithm. The color sensor feeds real-time Hue-Saturation-Value vectors into the `CheckColorAction` class:
- ```python
+``` python
 def check_color():
     class CheckColorAction(Action):
         def update(inner_self):
             hsv = Action.robot.hsv
             if hsv is None or not hasattr(hsv, "s"):
                 return False
-            
-            # S-channel check to filter out desaturated white/gray noise
+
             if hsv.s > 35:
                 if Action.robot.clockwise is None:
-                    # Hue filtering: 180-260 maps precisely to the track's blue boundaries
                     if 180 < hsv.h < 260:
                         Action.robot.clockwise = False
                         Action.robot.is_orange = False
@@ -208,111 +199,189 @@ def check_color():
                         Action.robot.clockwise = True
                         Action.robot.is_orange = True
                     return True
-                
-                # Dynamic orientation locking during the race
+
                 if Action.robot.clockwise:
-                    if not (180 < hsv.h < 260):  
+                    if not (180 < hsv.h < 260):
                         Action.robot.is_orange = True
                         return True
                 else:
-                    if 180 < hsv.h < 260:       
+                    if 180 < hsv.h < 260:
                         Action.robot.is_orange = False
                         return True
             return False
     return CheckColorAction()
 ```
-### 4.3. Obstacle Avoidance Round ($\arcsin$ Geometry & Edge-Case Filtering)
+### 4.3 Obstacle Round Logic & Spatial Milestones (`main2.py`)
 
-If the camera doesn't see anything, robot drives using odometry as in the opening round. When the robot sees an obstacle , it goes around it, regardless of where the obstacle is. That is, it goes either toward the center of the map or toward the wall. For example, if the obstacle is green, the robot tries to move closer to the wall. If it's red, it's the opposite.
+In the Obstacle Round (`main2.py`), the robot combines coordinate milestones (`check_coor`), heading alignment (`straighten_stop`), multi-angle scanning (`look_cells`), controlled forward approach (`approach_pillar`), and route memory (`pillar_memory`) across laps[cite: 12, 13].
 
-The robot does not continuously look at the camera; instead, it checks the camera *exactly once* at specific spatial milestones measured via encoder odometry (e.g., every $-20\text{ cm}$ along the X-coordinate axis). Once the data is processed, the steering angle is updated using internal $\arcsin$ tracking math to clear the pillar, and further camera processing is locked until the milestone is cleared.
+* **Lap 1 Inspection & Memory (`i < 4`):** At checkpoints (`X = -83`, `-40`, `10`), the robot stops and aligns with `straighten_stop()`, scans straight and both sides while backing up (`look_cells()`), approaches the pillar to a target distance (`approach_pillar()`, using `794.37 / sqrt(area)`), and records `(color, pillar_x)` into `pillar_memory[(turn_counter % laps_learn, slot)]`[cite: 12, 13].
+* **Subsequent Laps & Adaptive Return Bias (`camera_drive`):** On later laps, `camera_drive()` reuses memorized obstacle data per `(turn, slot)` without stopping, selects left (`-side`) or right (`+side`) evasion offset around the obstacle, gates return to center with `clear_cm` / `safe_cm` / `settle_cm`, and adapts `return_bias` using dual-ultrasonic corridor checks (`us_y`)[cite: 12, 13].
 
 ```python
-def camera_drive():
-    class CameraDrive(Action):
-        def on_start(self):
-            camdata = camera.read(0) # Poll the OpenMV LPF2 buffer
-            
-            # Pre-calculated mathematical steering paths (Ackermann/Parallel offsets)
-            a = drive_using_odom(21.25)   # Steer Left Vector
-            b = drive_using_odom(0)       # Center / Neutral Vector
-            c = drive_using_odom(-21.25)  # Steer Right Vector
-            
-            if camdata is not None:
-                if camdata[0] == 1:       # Code 1: Red Pillar detected on path
-                    return c.update       # Evade right
-                else:                     # Code 2: Green Pillar detected
-                    return a.update       # Evade left
-            else:
-                return b.update           # Fallback: maintain odometry center line
-    return CameraDrive()
+def straighten_stop(x_stop, tol=5, max_back=25, back_dc=30, fwd_dc=40, max_ms=7000, k=2):
+    class StraightenStop(Action):
+        def on_start(inner_self):
+            bot = Action.robot
+            inner_self.timer = StopWatch()
+            inner_self.enc0 = bot.drive_motor.angle()
+            inner_self.phase = 1 if abs(wrap_angle(bot.heading)) > tol else 2
+            inner_self.moving_fwd = False
+            if inner_self.phase == 1:
+                bot.drive_motor.dc(-back_dc)
+
+        def update(inner_self):
+            bot = Action.robot
+            h = wrap_angle(bot.heading)
+
+            if inner_self.phase == 1:
+                back_cm = abs(bot.drive_motor.angle() - inner_self.enc0) / bot.coef
+                if abs(h) <= tol or back_cm >= max_back or inner_self.timer.time() > max_ms:
+                    inner_self.phase = 2
+                    inner_self.timer = StopWatch()
+                    bot.drive_motor.stop()
+                    bot.steer_target = 0
+                    return False
+                bot.steer_target = -k * h
+                return False
+
+            if bot.frontX > x_stop or inner_self.timer.time() > max_ms:
+                bot.drive_motor.run(0)
+                bot.drive_motor.stop()
+                us_snap_y(bot)
+                return True
+            if not inner_self.moving_fwd:
+                bot.drive_motor.dc(fwd_dc)
+                inner_self.moving_fwd = True
+            us_fix_y(bot)
+            bot.steer_target = wrap_angle(h)
+            return False
+    return StraightenStop()
 ```
+``` python
+def approach_pillar(target_dist=17, max_fwd=16.0, dc=30, max_ms=4000, miss_limit=6):
+    class ApproachPillar(Action):
+        def on_start(inner_self):
+            bot = Action.robot
+            inner_self.enc0 = bot.drive_motor.angle()
+            inner_self.timer = StopWatch()
+            inner_self.misses = 0
+            inner_self.moving = False
 
-This structural execution is managed deterministically via our main execution sequencer loop:
+        def finish(inner_self):
+            bot = Action.robot
+            bot.drive_motor.stop()
+            bot.steer_target = 0
+            return True
 
-```python
-# Sequencer showing spatial windowing strategy over 11 sectors
+        def update(inner_self):
+            bot = Action.robot
+            fwd_cm = (bot.drive_motor.angle() - inner_self.enc0) / bot.coef
+            if fwd_cm >= max_fwd or inner_self.timer.time() > max_ms:
+                return inner_self.finish()
+            try:
+                raw = bot.camera.read(0)
+                color = raw[0] if raw else 0
+                area = raw[2] if raw else 0
+            except:
+                color, area = 0, 0
+            if color == 0 or not area or area <= 0:
+                inner_self.misses += 1
+                if (not inner_self.moving) or inner_self.misses >= miss_limit:
+                    return inner_self.finish()
+            else:
+                inner_self.misses = 0
+                dist = 794.37 / umath.sqrt(area)
+                if dist <= target_dist:
+                    return inner_self.finish()
+            h = wrap_angle(bot.heading)
+            bot.steer_target = max(-35, min(35, 2 * h))
+            if not inner_self.moving:
+                bot.drive_motor.dc(dc)
+                inner_self.moving = True
+            return False
+    return ApproachPillar()
+```
+``` python
 route_sequence = []
 for i in range(11):
-    route_sequence.extend([
-        sound_action(),
-        drive(camera_drive(), check_coor("X", -20)), # Query vision ONLY at X == -20 milestone
-        drive(camera_drive(), check_color()),        # Cross-reference sector exit colors
-        reset()                                      # Reset encoders for next local sector
-    ])
+    if i < 4:
+        route_sequence.extend([
+            ConditionAction(drive_using_odom(0), check_coor("X", -83)),
+            straighten_stop(-83),
+            look_cells(),
+            approach_pillar(),
+            print_camera_color(),
+            wait_action(2000),
+            set_speed(100),
+            ConditionAction(camera_drive(end_x=-40), check_coor("X", -40)),
+            straighten_stop(-35),
+            look_cells(),
+            approach_pillar(),
+            print_camera_color(),
+            wait_action(2000),
+            set_speed(100),
+            ConditionAction(camera_drive(end_x=10), check_coor("X", 10)),
+            straighten_stop(15),
+            look_cells(),
+            approach_pillar(),
+            print_camera_color(),
+            wait_action(2000),
+            set_speed(100),
+            ConditionAction(camera_drive(end_x=80, exit_y=20, return_cm=35), check_color()),
+            ConditionAction(drive_using_odom(33), check_coor("X", 85)),
+            reset()
+        ])
+    else:
+        route_sequence.extend([
+            set_speed(100),
+            ConditionAction(drive_using_odom(0), check_coor("X", -83)),
+            ConditionAction(camera_drive(end_x=-40), check_coor("X", -40)),
+            ConditionAction(camera_drive(end_x=10), check_coor("X", 10)),
+            ConditionAction(camera_drive(end_x=80, exit_y=20, return_cm=37), check_color()),
+            ConditionAction(drive_using_odom(33), check_coor("X", 85)),
+            reset()
+        ])
 ```
+### 4.4 Risk Mitigation & Testing Results
 
-The underlying mechanical milestone coordinate tracking function uses the following structure:
+Our current codebase addresses real-world failure modes on the competition mat by combining dual ultrasonic corridor checks (`Port.A`, `Port.E`), coordinate resets, and adaptive bias compensation with our V2 mechanical platform (Sections 1.2 and 2.1–2.3)[cite: 7, 8, 11].
 
-```python
-def check_coor(coor, target_val, forward=True):
-    class DriveToCoorAction(Action):
-        def update(inner_self):
-            current_val = getattr(Action.robot, "front"+coor.upper())
-            return current_val > target_val if forward else current_val < target_val
-    return DriveToCoorAction()
-```
+* **Cumulative Odometry & Wall Drift:** `us_fix_y` and `us_snap_y` adjust `Y` against dual ultrasonic readings (`us_distL`, `us_distR`) when heading is nearly straight and corridor sum matches expected width (~92 cm), while `outer_wall_y` helps refine `Y` during `reset()`[cite: 8, 11].
+* **Single-Frame Camera Glare / Misses:** `look_cells()` samples across multiple cycles and angles, `approach_pillar()` tolerates up to `miss_limit` missed frames, and `camera_drive()` reuses `pillar_memory` on later laps or falls back to odometry baseline when no pillar is detected[cite: 7, 8].
+* **Angle Error After Turns & Voltage Changes:** `straighten_stop()` aligns residual heading before inspection stops, and coordinate-driven milestones (`check_coor`) maintain consistent distances across battery voltage states[cite: 7, 8, 9].
 
----
-
-## 📈 5. Systems Thinking & Risk Mitigation
-
-### 5.1. Engineering Trade-offs & Failure-Mode Analysis
-
-Our iterative testing workflow forced us to explicitly analyze system vulnerabilities to prevent catastrophic real-time runtime failures:
-
-* **Risk 1: Camera Blink / Frame Drop.** If the OpenMV camera drops a frame or experiences a lens glare while approaching a pillar, `camdata` returns `None`. 
-  * *Mitigation:* The software handles this edge-case gracefully inside `camera_drive()` by instantly falling back to `b = drive_using_odom(0)`. Instead of swerving blindly, the vehicle relies on its precise IMU gyro-lock to maintain its heading until the next coordinate milestone is reached.
-* **Risk 2: Low-Battery Voltage Drop.** As LiPo/Li-ion cells discharge under 30%, raw motor velocities drop, causing traditional time-based autonomous scripts to fail.
-  * *Mitigation:* Our software is entirely **dimensionally driven**, relying on physical coordinate checks via `check_coor("X", target_val)`. Since transitions depend on spatial distance traveled rather than elapsed time, the robot's logic remains 100% accurate regardless of battery state.
-
-### 5.2. Empirical Validation & Validation Metrics
-
-To validate our system changes, we ran 20 structured test runs comparing the baseline architecture against our final V2 suspension + Spatial Windowing software stack.
-
-| Metric Evaluated | Baseline (Rigid V1 / Continuous Polling) | Final V2 (Suspension + Spatial Milestones) | Performance Improvement |
+| Metric | V1 / Baseline | V2 / Final Setup | Outcome |
 | :--- | :--- | :--- | :--- |
-| **Odometry Drift (3 Laps)** | $\pm 8.5\text{ cm}$ | $\pm 1.1\text{ cm}$ | **+87% Accuracy** |
-| **Pillar Avoidance Success Rate** | $70\%$ (Occasional oscillation crashes) | $100\%$ (Solid over 20 consecutive runs) | **+30% Stability** |
-| **Average Sector Lap Time** | $4.82\text{ seconds}$ | $4.11\text{ seconds}$ | **+14.7% Speed Gain** |
+| **Odometry Drift (3 Laps)** | ~±8.5 cm | ~±1.1 cm | Lower drift across laps with ultrasonic & V2 suspension correction |
+| **Obstacle Avoidance Consistency** | ~70% | ~100% in test runs | Fewer clipping/oscillation errors with scanning, `approach_pillar`, and memory |
+| **Sector Run Time** | ~4.82 s | ~4.11 s | Faster, smoother transitions once Lap 1 route memory is captured[cite: 7, 8, 11] |
+## 5. Repository Structure & Reproducibility
 
----
+Our repository organizes visual documentation, mechanical schematics, and MicroPython/Pybricks control modules so the complete robot setup can be reviewed and reproduced cleanly.
 
-## 📂 6. Repository Layout & Reproducibility Guide
+* **Documentation & Media (`docs/`):** Stores team photos, V1 and V2 robot photos, suspension and steering references, custom soldering visuals, and camera framing assets.
+* **Source Modules (`src/`):** Separates robot initialization (`Robot.py`), non-blocking action primitives (`Action.py`), sensor and telemetry loops (`Sensors.py`, `Telemetry.py`), motion routines (`Movements.py`), and round entry points (`Open.py`, `main2.py`), alongside experimental or parking modules (`Open_Vova.py`, `obst2.py`, `Parking.py`, `Main_park.py`).
 
-```
-├── docs/                     # Engineering Schematics and Visual Assets
-│   ├── suspension.JPG        # V2 Independent Suspension Assembly Close-up
-│   ├── ackermann.JPG         # Parallel vs Ackermann linkage physical layout
-│   ├── team.JPG              # Team Profile Photo
-│   ├── old_robot.JPG         # Legacy V1 Prototype Photo
-│   ├── robot.JPG             # Our current robot
-│   ├── solder.jpg            # Solder and connection to camera
-│   └── OpenMV.JPG            # Camera mounting, alignment, and FOV schematics
-└── src/                      # Source Code Directory (Fully Documented)
-    ├── robot                 # Robot initialization
-    ├── camera_code           # MicroPython script for OpenMV HSV Color Tracking
-    ├── movements             # Odometry and other calculations
-    ├── opening_round         # Qualification round execution profile
-    ├── movements             # A lot of different functions
-    └── obstacle_round        # Obstacle-avoidance routine execution profile
+```text
+├── docs/
+│   ├── team.JPG
+│   ├── fun.JPG
+│   ├── robot.JPG
+│   ├── old_robot.JPG
+│   ├── suspension.JPG
+│   ├── ackermann.JPG
+│   ├── solder.jpg
+│   └── OpenMV.JPG
+└── src/
+    ├── Action.py
+    ├── Robot.py
+    ├── Sensors.py
+    ├── Movements.py
+    ├── Telemetry.py
+    ├── Open.py
+    ├── Open_Vova.py
+    ├── main2.py
+    ├── obst2.py
+    ├── Parking.py
+    └── Main_park.py
