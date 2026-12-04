@@ -50,13 +50,10 @@ To stand out in tight track sections and parallel parking maneuvers while keepin
 
 ### 1.3 Team & Responsibilities
 
-1.2 Team & Responsibilities
-Team Member Primary Roles & Responsibilities
-Shabarova Amira • Robot assembly and overall build
-• Suspension concept and mechanical construction
-• Camera connection, soldering, and wiring
-Nuralinova Aizere • Driving and control code in Python (Pybricks)
-• Collaborative development of the camera code
+| Team Member | Primary Roles & Responsibilities |
+| :--- | :--- |
+| **Shabarova Amira** | • Robot assembly and overall build<br>• Suspension concept and mechanical construction<br>• Camera connection, soldering, and wiring |
+| **Nuralinova Aizere** | • Driving and control code in Python (Pybricks)<br>• Collaborative development of the camera code |
 
 ### 1.4 Robot & Team Gallery
 
