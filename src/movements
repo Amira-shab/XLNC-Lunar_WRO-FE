@@ -2,36 +2,46 @@ from pybricks.tools import StopWatch
 from Action import Action, SequentialAction
 import umath
 
+# Lookahead distance (cm) for the pure-pursuit steering in drive_using_odom / camera_drive
 lookahead = 30
 
+# Surprise-rule settings. A modified sign is shown in the opposite color and has a different height
+# (50 or 150 mm instead of 100 mm). A reading below 'lo' or above 'hi' counts as modified.
 SURPRISE = {"on": False, "lo": 75, "hi": 125}
 
+# Turns the surprise-rule handling on/off and sets the height thresholds (mm)
 def enable_surprise(on=True, lo=75, hi=125):
     SURPRISE["on"] = on
     SURPRISE["lo"] = lo
     SURPRISE["hi"] = hi
 
+# True if the camera packet [color, camX, area, sign height mm] belongs to a modified sign
 def is_modified(raw):
     if not SURPRISE["on"] or not raw or len(raw) < 4 or raw[0] == 0:
         return False
     h = raw[3]
     return h > 0 and (h < SURPRISE["lo"] or h > SURPRISE["hi"])
 
+# Corrects a modified sign: swaps the color (1 <-> 2, so the robot passes by the ORIGINAL color)
+# and rescales the area to what a normal 100 mm sign would give, so distance stays correct
 def fix_raw(raw):
     if not raw:
         return raw
     if not is_modified(raw):
         return raw
     out = list(raw)
+    # 3 - 1 = 2 and 3 - 2 = 1
     out[0] = 3 - raw[0]
     if raw[2] > 0:
         out[2] = raw[2] * 100.0 / raw[3]
     return out
 
+# Converts any angle to the range -180..180
 def wrap_angle(angle):
     return (angle + 180) % 360 - 180
 
 
+# One-shot action: plays a short beep (useful as a debug marker in a sequence)
 def sound_action():
     class SoundAction(Action):
         def update(inner_self):
@@ -39,6 +49,8 @@ def sound_action():
             return True
     return SoundAction()
 
+# Runs in parallel all the time: clamps robot.steer_target to +-steer_limit and sends it to the steering motor.
+# All other actions only set robot.steer_target, this is the only place that moves the steering motor.
 def steer_action():
     class SteerAction(Action):
         def update(inner_self):
@@ -48,12 +60,14 @@ def steer_action():
             return False
     return SteerAction()
 
+# Does nothing for duration_ms milliseconds
 def wait_action(duration_ms):
     class WaitAction(Action):
         def update(inner_self):
             return inner_self.wait(duration_ms)
     return WaitAction()
 
+# One-shot action: sets the drive motor power (duty cycle, -100..100). Negative = reverse
 def set_speed(speed):
     class SetSpeedAction(Action):
         def update(inner_self):
@@ -61,6 +75,9 @@ def set_speed(speed):
             return True
     return SetSpeedAction()
 
+# Condition: detects the colored line under the color sensor (blue or orange).
+# The first line seen decides the driving direction (blue -> counter-clockwise, orange -> clockwise);
+# afterwards it only reacts to the line of the matching color. Returns True when a line is detected.
 def check_color():
     class CheckColorAction(Action):
         def update(inner_self):
@@ -68,8 +85,10 @@ def check_color():
             if hsv is None or not hasattr(hsv, "s"):
                 return False
 
+            # Saturation threshold: ignore the grey/white floor
             if hsv.s > 35:
                 if Action.robot.clockwise is None:
+                    # Hue 180..260 is blue
                     if 180 < hsv.h < 260:
                         Action.robot.clockwise = False
                         Action.robot.is_orange = False
@@ -89,6 +108,8 @@ def check_color():
             return False
     return CheckColorAction()
 
+# Condition: True when the FRONT of the robot passes a coordinate.
+# coor is "x" or "y"; forward=True -> front coordinate > target, forward=False -> front coordinate < target
 def check_coor(coor, target_val, forward=True):
     class CheckCoorAction(Action):
         def update(inner_self):
@@ -98,22 +119,29 @@ def check_coor(coor, target_val, forward=True):
             return current_val < target_val
     return CheckCoorAction()
 
+# Drives along the line Y = target (pure pursuit on the odometry Y) and never finishes on its own,
+# use it inside a ConditionAction. The target is mirrored automatically for clockwise driving.
+# (the 'mirrored' argument is not used)
 def drive_using_odom(target, mirrored = False):
     class DriveUsingOdomAction(Action):
         def on_start(inner_self):
             target_Y = target
 
             if Action.robot.clockwise:
+                # Clockwise: the field is mirrored, so Y changes sign
                 inner_self.target = -target_Y
             else:
                 inner_self.target = target_Y
 
         def update(inner_self):
             robot = Action.robot
+            # Gently pull the odometry Y towards what the ultrasonic sensors show (drift correction)
             us_fix_y(robot, sum_tol=12.0, gate=30.0, blend=0.3, max_heading=35.0)
             wall_fix_y(robot)
             current_val = robot.frontY
             error_y = current_val - inner_self.target
+            # Aim at a point 'lookahead' cm ahead on the target line: the heading we want is asin(error / lookahead),
+            # the steering command is the difference between the wanted and the real heading
             error_y = min(lookahead, max(-lookahead, error_y))
 
             target_angle = umath.degrees(umath.asin(error_y / lookahead))
@@ -123,6 +151,7 @@ def drive_using_odom(target, mirrored = False):
             return False
     return DriveUsingOdomAction()
 
+# Like drive_using_odom, but with a separate target Y for each driving direction (chosen when it starts)
 def odom_by_dir(cw_y, ccw_y):
     class OdomByDir(Action):
         def on_start(inner_self):
@@ -137,6 +166,8 @@ def odom_by_dir(cw_y, ccw_y):
     return OdomByDir()
 
 
+# Robot Y computed from the outer-side ultrasonic (outer wall is at Y = +-46 cm), corrected for heading.
+# Returns None if the robot is turned too much or the reading is not usable
 def outer_wall_y(bot):
     if abs(wrap_angle(bot.heading)) > 40:
         return None
@@ -152,6 +183,9 @@ def outer_wall_y(bot):
     return None
 
 
+# Called at every corner: converts X, Y and the gyro zero into the frame of the next straight
+# (the field is rotated by 90 degrees), snapping Y to the outer wall first if the sensor agrees
+# (diff < 20 cm). Also counts the corner and restarts the pillar slot counter.
 def reset():
     class Reset(Action):
         def update(inner_self):
@@ -161,10 +195,12 @@ def reset():
                 Action.robot.telemetry.set_live("Reset Y fix: ", [int(Y), int(y_wall)], "MAGENTA")
                 Y = y_wall
             if Action.robot.clockwise:
+                # Clockwise corner
                 _X = Y - 100
                 _Y = 100 - X
                 Action.robot.gyro_zero += Action.robot.turn_angle
             else:
+                # Counter-clockwise corner
                 _X = -100 - Y
                 _Y = X - 100
                 Action.robot.gyro_zero -= Action.robot.turn_angle
@@ -174,6 +210,7 @@ def reset():
             return True
     return Reset()
 
+# One-shot action: stops the drive motor
 def stop():
     class StopAction(Action):
         def update(inner_self):
@@ -183,6 +220,9 @@ def stop():
     return StopAction()
 
 
+# Replaces reset() at the very first corner after the start: the start position is not known exactly,
+# so X, Y are computed from the distance to the side wall seen by the ultrasonic sensor.
+# Sets turn_counter = 1 (the first straight is already being driven).
 def qual_reset():
     class QualResetAction(Action):
         def update(inner_self):
@@ -204,6 +244,10 @@ def qual_reset():
             return True
     return QualResetAction()
 
+# Drift correction from BOTH ultrasonic sensors. The corridor is ~92 cm wide, so Y = (left - right) / 2.
+# Applied only if: the robot points roughly straight, both readings are valid, left + right matches
+# the corridor width (no pillar in the way) and the correction is not too big (gate).
+# blend = fraction of the error removed per call. Returns the applied step.
 def us_fix_y(bot, us_sum=92.0, sum_tol=8.0, gate=10.0, blend=0.1, max_heading=12.0):
     if abs(bot.heading) > max_heading:
         return 0
@@ -223,6 +267,7 @@ def us_fix_y(bot, us_sum=92.0, sum_tol=8.0, gate=10.0, blend=0.1, max_heading=12
     return step
 
 
+# Same idea, but using only the outer-wall distance (outer_wall_y). Works when the inner sensor is blocked by a pillar
 def wall_fix_y(bot, gate=15.0, blend=0.35):
     y = outer_wall_y(bot)
     if y is None:
@@ -236,10 +281,12 @@ def wall_fix_y(bot, gate=15.0, blend=0.35):
     return step
 
 
+# us_fix_y with blend = 1: jump straight to the ultrasonic Y (used when the robot is standing still)
 def us_snap_y(bot, us_sum=92.0, sum_tol=10.0, gate=30.0, max_heading=8.0):
     return us_fix_y(bot, us_sum=us_sum, sum_tol=sum_tol, gate=gate, blend=1.0, max_heading=max_heading)
 
 
+# Returns the ultrasonic-based Y (or None if the readings are not trustworthy), without changing the odometry
 def us_y(bot, us_sum=92.0, sum_tol=12.0, max_heading=35.0):
     if abs(bot.heading) > max_heading:
         return None
@@ -252,6 +299,22 @@ def us_y(bot, us_sum=92.0, sum_tol=12.0, max_heading=35.0):
     return (dl - dr) / 2.0 * c
 
 
+# Drives along the straight, going around one pillar (or just keeping the lane if there is none).
+# Never finishes on its own: use it inside a ConditionAction that checks X.
+# The path is a target Y that changes smoothly with X: swerve out to the side of the pillar,
+# stay there while passing it, then return towards the lane center / exit line before end_x.
+# Green pillar -> pass on the left, red -> pass on the right.
+#   end_x            X where the maneuver must be finished
+#   outer_y/inner_y  how far (cm) to move away from the lane center when the pillar is on the outer / inner side
+#   return_cm        length of the return to the lane before end_x; ret_max limits it when the pillar is known
+#   exit_y/exit_cm   Y we should end on (e.g. to prepare for the corner) and how early to start moving there
+#   look             lookahead (cm) of the steering controller; steer_max limits the steering angle
+#   settle_cm        distance before end_x where the robot should already be back on the line
+#   clear_cm/safe_cm distance past the pillar after which the return may / must not start earlier
+#   bias*            adaptive correction: lets the return aim a bit short and learns from the real Y at end_x
+#   laps_learn       laps 1..laps_learn look at the camera and remember pillars; later laps use the memory
+#   slot             which of the 3 pillar positions on this straight this call handles (0, 1 or 2)
+#   wall_limit       the target Y is never allowed closer to the outer wall than this (cm)
 def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=15, exit_y=0, exit_cm=60,
                  steer_max=45, settle_cm=8, clear_cm=22, min_return=16, bias0=4.0, bias_gain=0.8, bias_step=1.0,
                  bias_max=10.0, laps_learn=4, safe_cm=20, mem_extra_cm=5, lead_cm=6, swerve_dist=12,
@@ -259,26 +322,32 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
     class CameraDrive(Action):
         def on_start(inner_self):
             bot = Action.robot
+            # Which pillar position of the straight this is (explicit 'slot', or counted automatically)
             slot_n = getattr(bot, "slot_counter", 0) if slot is None else slot
             bot.slot_counter = slot_n + 1
             slot_use = slot_n
             if not hasattr(bot, "pillar_memory"):
                 bot.pillar_memory = {}
+            # Memory key: (which straight of the lap, slot). It repeats every lap, so laps 2 and 3 can reuse laps 1 data
             key = (bot.turn_counter % laps_learn, slot_use)
             inner_self.key = key
+            # After the first lap use the remembered pillar instead of the camera
             from_memory = bot.turn_counter > laps_learn and key in bot.pillar_memory
             mem_x = None
             if from_memory:
+                # Remembered: pillar color and its absolute X on the straight
                 color, mem_x = bot.pillar_memory[key]
                 raw = None
             else:
                 try:
+                    # Read the camera right now (with the surprise-rule correction)
                     raw = fix_raw(bot.camera.read(0))
                     color = raw[0] if raw else 0
                 except:
                     raw = None
                     color = 0
 
+            # 'pending' is a pillar that approach_pillar already measured: (color, absolute X). It has priority over the camera
             pend = getattr(bot, "pending", None)
             bot.pending = None
             pend_x = None
@@ -286,6 +355,7 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
                 color = pend[0]
                 pend_x = pend[1]
 
+            # If nothing is visible now, fall back to what look_cells saw (straight ahead, then the two sides)
             look_prev = getattr(bot, "look", None)
             look_area = getattr(bot, "look_area", [0, 0, 0])
             look_used_area = 0
@@ -298,6 +368,7 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
             bot.look = [0, 0, 0]
             bot.look_area = [0, 0, 0]
 
+            # Green -> pass on the left (negative Y side), red -> on the right; direction 0 = no pillar
             if color == 1:
                 direction = -1
             elif color == 2:
@@ -305,14 +376,17 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
             else:
                 direction = 0
 
+            # Pillar on the outer side of the lane gets the bigger offset (outer_y), on the inner side the smaller one (inner_y)
             outer_sign = -1 if bot.clockwise else 1
             if direction == 0:
                 side = 0
             else:
                 side = direction * (outer_y if direction == outer_sign else inner_y)
+            # From memory the robot cannot see the pillar, so it starts the maneuver a bit earlier
             inner_self.early = mem_early_cm if from_memory else 0
 
             inner_self.side = side
+            # Distance (cm, along X) from the robot front to the pillar: from approach_pillar, from memory or from the camera
             pillar_dist = None
             try:
                 if from_memory:
@@ -325,6 +399,7 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
                     if side != 0 and pend_x is not None:
                         pillar_dist = pend_x - bot.frontX
                     elif side != 0 and area and area > 0:
+                        # Camera distance from the apparent area, then projected onto the driving direction using the heading and the pillar bearing
                         pillar_dist = 794.37 / umath.sqrt(area)
                         if raw and len(raw) > 1 and raw[1] > 0 and raw[0] != 0:
                             kk = umath.tan(umath.radians(35.4)) * (raw[1] - 160.0) / 160.0
@@ -332,9 +407,11 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
                             pillar_dist = max(6.0, fwd)
             except:
                 pillar_dist = None
+            # Discard impossible distances
             if pillar_dist is not None and not (5 < pillar_dist < 120):
                 pillar_dist = None
             inner_self.pillar_dist = pillar_dist
+            # Debug output for the log
             print("CamDrive", "MEM" if from_memory else "CAM", "key", key, "color", color,
                   "mem_x", None if mem_x is None else int(mem_x), "frontX", int(bot.frontX),
                   "pd", None if pillar_dist is None else int(pillar_dist), "tc", bot.turn_counter)
@@ -342,13 +419,17 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
             inner_self.extra_cm = mem_extra_cm if from_memory else 0
             if pillar_dist is not None:
                 bot.telemetry.set_live("Pillar X / end_x: ", [int(bot.frontX + pillar_dist), end_x], "CYAN")
+            # First lap: remember what was seen (color and absolute pillar X)
             if not from_memory and bot.turn_counter <= laps_learn:
                 bot.pillar_memory[key] = (color, bot.frontX + pillar_dist if pillar_dist is not None else None)
+            # Y the robot should end on when the pillar is passed (mirrored for clockwise)
             inner_self.exit_target = 0 if exit_y == 0 else (-exit_y if bot.clockwise else exit_y)
+            # Length over which the exit-Y offset is blended in
             inner_self.span = return_cm if side != 0 else exit_cm
             inner_self.start_x = bot.frontX
             inner_self.learned = False
             inner_self.snapped = False
+            # return_bias persists between calls and is tuned automatically (see 'learned' below)
             if not hasattr(bot, "return_bias"):
                 bot.return_bias = bias0
             bot.telemetry.set_live("CamDrive color/target: ", [color, side], "CYAN")
@@ -356,9 +437,11 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
         def update(inner_self):
             bot = Action.robot
             x = bot.frontX
+            # Near the end of the straight the Y correction from the ultrasonics is stronger
             returning = (end_x - x) < return_cm
             blend = 0.4 if returning else 0.25
             fix = us_fix_y(bot, sum_tol=12.0, gate=30.0, blend=blend, max_heading=30.0)
+            # Once, at the very end: snap Y to the ultrasonic value
             if (not inner_self.snapped) and x >= end_x - 2:
                 inner_self.snapped = True
                 us_fix_y(bot, sum_tol=14.0, gate=35.0, blend=1.0, max_heading=35.0)
@@ -367,10 +450,14 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
                                    [int(fix * 10), int(bot.us_distL + bot.us_distR)], "MAGENTA")
 
             pd = inner_self.pillar_dist
+            # Build two ramps (0..1): ramp_in = swerving out towards the pillar side, ramp_out = coming back.
+            # The final offset is k = min(ramp_in, ramp_out), so it rises, plateaus, then falls.
+            # Without a known pillar distance, use a plain fixed-length ramp.
             if pd is None:
                 ramp_in = (x - inner_self.start_x) / swerve_cm
                 ramp_out = (end_x - settle_cm - x) / return_cm
             else:
+                # With a known pillar: the swerve ends 'lead_cm' before the pillar, the return starts after it has been passed
                 pds = pd + inner_self.early
                 swerve_len = min(max(swerve_cm, pds - lead_cm), swerve_dist + inner_self.early)
                 begin_x = inner_self.start_x + max(0.0, pds - lead_cm - swerve_len)
@@ -382,16 +469,21 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
                 ret_start = max(earliest, min(want, ret_end - min_return))
                 ret_len = max(8, min(return_cm if ret_max is None else ret_max, ret_end - ret_start))
                 ramp_out = (ret_start + ret_len - x) / ret_len
+            # Fraction of the side offset to apply right now
             k = max(0, min(1, ramp_in, ramp_out))
+            # Weight of the exit line: 0 far from end_x, 1 at end_x
             w = 1 - max(0, min(1, (end_x - x) / inner_self.span))
+            # Wanted Y: side offset around the pillar + move to the exit line near the end
             target = inner_self.side * k + inner_self.exit_target * w
 
             if inner_self.side != 0:
                 base_target = target
                 ret_w = 1 - max(0, min(1, ramp_out))
                 sgn = 1 if inner_self.side > 0 else -1
+                # Aim a little short of the lane during the return (return_bias cm), so the robot does not overshoot to the other side
                 target -= sgn * bot.return_bias * ret_w
 
+                # Once at the end: compare the real Y with the planned one and adjust return_bias for the next pillars
                 if (not inner_self.learned) and x >= end_x - 2:
                     inner_self.learned = True
                     y_real = us_y(bot)
@@ -403,8 +495,10 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
                     bot.telemetry.set_live("Return bias: ", int(bot.return_bias * 10) / 10, "MAGENTA")
 
             o_sign = -1 if bot.clockwise else 1
+            # Never plan a path closer to the outer wall than wall_limit
             if target * o_sign > wall_limit:
                 target = o_sign * wall_limit
+            # Pure-pursuit steering towards the target Y, same method as in drive_using_odom
             err = min(look, max(-look, bot.frontY - target))
             ang = umath.degrees(umath.asin(err / look))
             st = wrap_angle(ang + bot.heading)
@@ -416,6 +510,8 @@ def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=
     return CameraDrive()
 
 
+# Reverses straight back for 'cm' centimeters (to get a run-up before a swerve).
+# Steering is inverted in reverse, so steer = -k * heading keeps the heading near 0.
 def back_off(cm=15.0, dc=30, k=2, max_ms=5000):
     class BackOff(Action):
         def on_start(inner_self):
@@ -438,14 +534,17 @@ def back_off(cm=15.0, dc=30, k=2, max_ms=5000):
     return BackOff()
 
 
+# Condition for branch(): did look_cells / approach_pillar see any pillar at this spot?
 def seen_here(bot):
     return getattr(bot, "seen_here", False)
 
 
+# Condition for branch(): does approach_pillar have a measured pillar?
 def have_pillar(bot):
     return getattr(bot, "pending", None) is not None
 
 
+# Condition for branch(): is a pillar remembered for this slot on this straight?
 def mem_has(slot, laps_learn=4):
     def cond(bot):
         rec = getattr(bot, "pillar_memory", {}).get((bot.turn_counter % laps_learn, slot))
@@ -453,6 +552,8 @@ def mem_has(slot, laps_learn=4):
     return cond
 
 
+# Chooses at run time: when it starts, calls cond(robot) and runs the 'then' list if True, otherwise the 'else' list.
+# Needed because the choice depends on what the robot has seen, not on what was known when the route was built.
 def branch(cond, then_actions, else_actions):
     class Branch(Action):
         def on_start(inner_self):
@@ -465,6 +566,9 @@ def branch(cond, then_actions, else_actions):
     return Branch()
 
 
+# Drives to x_stop with the robot pointing straight (heading ~ 0) and stops there.
+# Phase 1: if the heading is off by more than 'tol' degrees, reverse while steering to straighten out.
+# Phase 2: drive forward to x_stop, correcting the heading and Y.
 def straighten_stop(x_stop, tol=5, max_back=25, back_dc=30, fwd_dc=40, max_ms=7000, k=2):
     class StraightenStop(Action):
         def on_start(inner_self):
@@ -506,6 +610,9 @@ def straighten_stop(x_stop, tol=5, max_back=25, back_dc=30, fwd_dc=40, max_ms=70
     return StraightenStop()
 
 
+# Looks for pillars in the cells next to the lane: first straight ahead, then turns the robot to one side
+# (reversing), reads the camera, comes back, and does the same on the other side (skipped if the first side
+# already found a pillar). Results: bot.look = [ahead, side1, side2] colors, bot.look_area, bot.seen_here.
 def look_cells(angle=30, creep_dc=30, back_dc=30, k=2, max_ms=6000, max_back_cm=14.0):
     class LookCells(Action):
         def on_start(inner_self):
@@ -522,6 +629,7 @@ def look_cells(angle=30, creep_dc=30, back_dc=30, k=2, max_ms=6000, max_back_cm=
             bot.look_area = [0, 0, 0]
             bot.seen_here = False
 
+        # Reads the camera once the robot is turned at least 60% of the way, and keeps the largest detection
         def sample(inner_self, bot, h, side):
             if (h - inner_self.h_ref) * side >= 0.6 * angle:
                 raw = fix_raw(bot.camera.read(0))
@@ -545,6 +653,7 @@ def look_cells(angle=30, creep_dc=30, back_dc=30, k=2, max_ms=6000, max_back_cm=
             bot = Action.robot
             h = wrap_angle(bot.heading)
 
+            # State 'straight': stand still for 4 loops and look ahead
             if inner_self.state == "straight":
                 if inner_self.n_straight == 0:
                     us_snap_y(bot)
@@ -561,6 +670,7 @@ def look_cells(angle=30, creep_dc=30, back_dc=30, k=2, max_ms=6000, max_back_cm=
 
             side = inner_self.sides[inner_self.idx]
 
+            # State 'go': reverse while steering to rotate towards the side being checked
             if inner_self.state == "go":
                 back_cm = abs(bot.drive_motor.angle() - inner_self.enc0) / bot.coef
                 if (h - inner_self.h_ref) * side >= angle or back_cm >= max_back_cm or inner_self.timer.time() > max_ms:
@@ -575,6 +685,7 @@ def look_cells(angle=30, creep_dc=30, back_dc=30, k=2, max_ms=6000, max_back_cm=
                 bot.drive_motor.dc(-creep_dc)
                 return False
 
+            # State 'back': drive forward with the opposite steering until the robot is straight again
             if h * side <= 1.5 or inner_self.timer.time() > max_ms:
                 bot.drive_motor.stop()
                 bot.steer_target = 0
@@ -591,6 +702,9 @@ def look_cells(angle=30, creep_dc=30, back_dc=30, k=2, max_ms=6000, max_back_cm=
             return False
     return LookCells()
 
+# Creeps forward until the camera sees a pillar closer than target_dist (cm) (the camera only works at short range).
+# Stores the result in bot.pending = (color, absolute X of the pillar) for camera_drive.
+# Gives up after max_fwd cm / max_ms, or when the pillar is lost for miss_limit frames.
 def approach_pillar(target_dist=17, max_fwd=16.0, dc=30, max_ms=4000, miss_limit=6):
     class ApproachPillar(Action):
         def on_start(inner_self):
@@ -627,6 +741,7 @@ def approach_pillar(target_dist=17, max_fwd=16.0, dc=30, max_ms=4000, miss_limit
             else:
                 if not inner_self.seen:
                     hmm = raw[3] if len(raw) > 3 else -1
+                    # Log the sign height (useful for calibrating the surprise thresholds)
                     print("Sign: цвет по правилу", color, "H мм", hmm, "СЮРПРИЗ" if is_modified(raw) else "обычный")
                     bot.telemetry.set_live("Sign color/H mm: ", [color, hmm], "YELLOW")
                 inner_self.seen = True
@@ -636,6 +751,7 @@ def approach_pillar(target_dist=17, max_fwd=16.0, dc=30, max_ms=4000, miss_limit
                 fwd = dist
                 if len(raw) > 1 and raw[1] > 0:
                     kk = umath.tan(umath.radians(35.4)) * (raw[1] - 160.0) / 160.0
+                    # Distance along the driving direction (accounts for the pillar bearing and the robot heading)
                     fwd = max(5.0, dist * umath.cos(umath.radians(h0) + umath.atan(kk)))
                 bot.pending = (color, bot.frontX + fwd)
                 bot.telemetry.set_live("Approach dist: ", int(dist), "CYAN")
