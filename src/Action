@@ -1,8 +1,13 @@
 from pybricks.tools import StopWatch
 
 
+# Base class for every robot action (drive, turn, wait, etc.).
+# The main loop keeps calling update() on the active actions:
+# True means the action is finished, False means it is still running.
 class Action:
 
+    # All actions share a single robot: Action.set_robot(robot) is called once in main,
+    # after that any action reaches the robot through Action.robot
     @classmethod
     def set_robot(cls, robot):
         cls.robot = robot
@@ -12,18 +17,26 @@ class Action:
         self._timer = None
         self._initialized = False
 
+    # Called once before the first update(). Used to capture the robot's state
+    # at the moment the action starts, not at the moment it is created.
     def on_start(self):
         return None
 
+    # Main logic of the action, overridden in each subclass.
+    # Returns True when the action is finished.
     def update(self):
         return True
 
+    # Non-blocking pause: the first call starts a timer,
+    # later calls return True once duration_ms milliseconds have passed.
     def wait(self, duration_ms):
         if not self._started:
             self._timer = StopWatch()
             self._started = True
         return self._timer.time() >= duration_ms
 
+    # Internal method, called instead of update(): on the very first call
+    # it runs on_start() first, then update().
     def _safe_update(self):
         if not self._initialized:
             self.on_start()
@@ -31,6 +44,8 @@ class Action:
         return self.update()
 
 
+# Runs a list of actions strictly one after another: the next one starts
+# when the previous one returns True. Returns True after the last one is done.
 class SequentialAction(Action):
     def __init__(self, actions):
         super().__init__()
@@ -47,6 +62,8 @@ class SequentialAction(Action):
         return False
 
 
+# Runs `action` until `condition` returns True.
+# Example: drive straight using the gyro (action) until the X coordinate reaches the target (condition).
 class ConditionAction(Action):
     def __init__(self, action, condition):
         super().__init__()
@@ -62,6 +79,8 @@ class ConditionAction(Action):
         return False
 
 
+# Runs several actions at the same time (e.g. sensor reading and odometry).
+# Finished actions are removed from the list; returns True when none are left.
 class ParallelAction(Action):
     def __init__(self, actions):
         super().__init__()
