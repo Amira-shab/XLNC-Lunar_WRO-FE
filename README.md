@@ -380,9 +380,5 @@ Our repository organizes visual documentation, mechanical schematics, and MicroP
     ├── Sensors.py
     ├── Movements.py
     ├── Telemetry.py
-    ├── Open.py
-    ├── Open_Vova.py
     ├── main2.py
-    ├── obst2.py
-    ├── Parking.py
-    └── Main_park.py
+    └── Open.py
