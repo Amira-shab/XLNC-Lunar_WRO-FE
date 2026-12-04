@@ -1,15 +1,36 @@
-from pybricks.pupdevices import Motor
-from pybricks.parameters import Color, Direction, Port, Stop
-from pybricks.tools import wait, StopWatch
-from Action import Action
-from Telemetry import Telemetry
+from pybricks.tools import StopWatch
+from Action import Action, SequentialAction
 import umath
 
-lookahead = 20
-is_turning_now = False
+lookahead = 30
+
+SURPRISE = {"on": False, "lo": 75, "hi": 125}
+
+def enable_surprise(on=True, lo=75, hi=125):
+    SURPRISE["on"] = on
+    SURPRISE["lo"] = lo
+    SURPRISE["hi"] = hi
+
+def is_modified(raw):
+    if not SURPRISE["on"] or not raw or len(raw) < 4 or raw[0] == 0:
+        return False
+    h = raw[3]
+    return h > 0 and (h < SURPRISE["lo"] or h > SURPRISE["hi"])
+
+def fix_raw(raw):
+    if not raw:
+        return raw
+    if not is_modified(raw):
+        return raw
+    out = list(raw)
+    out[0] = 3 - raw[0]
+    if raw[2] > 0:
+        out[2] = raw[2] * 100.0 / raw[3]
+    return out
 
 def wrap_angle(angle):
     return (angle + 180) % 360 - 180
+
 
 def sound_action():
     class SoundAction(Action):
@@ -29,16 +50,8 @@ def steer_action():
 
 def wait_action(duration_ms):
     class WaitAction(Action):
-        def __init__(inner_self):
-            super().__init__()
-            inner_self.timer = StopWatch()
-            inner_self.started = False
-
         def update(inner_self):
-            if not inner_self.started:
-                inner_self.timer.reset()
-                inner_self.started = True
-            return inner_self.timer.time() >= duration_ms
+            return inner_self.wait(duration_ms)
     return WaitAction()
 
 def set_speed(speed):
@@ -54,7 +67,7 @@ def check_color():
             hsv = Action.robot.hsv
             if hsv is None or not hasattr(hsv, "s"):
                 return False
-            
+
             if hsv.s > 35:
                 if Action.robot.clockwise is None:
                     if 180 < hsv.h < 260:
@@ -64,65 +77,89 @@ def check_color():
                         Action.robot.clockwise = True
                         Action.robot.is_orange = True
                     return True
-                
+
                 if Action.robot.clockwise:
-                    if not (180 < hsv.h < 260):  
+                    if not (180 < hsv.h < 260):
                         Action.robot.is_orange = True
                         return True
                 else:
-                    if 180 < hsv.h < 260:       
+                    if 180 < hsv.h < 260:
                         Action.robot.is_orange = False
                         return True
             return False
     return CheckColorAction()
 
 def check_coor(coor, target_val, forward=True):
-    class DriveToCoorAction(Action):
+    class CheckCoorAction(Action):
         def update(inner_self):
-            current_val = getattr(Action.robot, "front"+coor.upper())
-            return current_val > target_val if forward else current_val < target_val
-    return DriveToCoorAction()
+            current_val = getattr(Action.robot, "front" + coor.upper())
+            if forward:
+                return current_val > target_val
+            return current_val < target_val
+    return CheckCoorAction()
 
-def drive(drive_action: Action, exit_condition: Action):
-    class DriveAction(Action):
-        def update(inner_self):
-            drive_action._safe_update()
-            if exit_condition._safe_update():
-                return True
-            return False
-    return DriveAction()
-
-def drive_using_odom(target_Y = 0, mirrored = False):
+def drive_using_odom(target, mirrored = False):
     class DriveUsingOdomAction(Action):
         def on_start(inner_self):
-            if mirrored and Action.robot.clockwise:
+            target_Y = target
+
+            if Action.robot.clockwise:
                 inner_self.target = -target_Y
             else:
                 inner_self.target = target_Y
+
         def update(inner_self):
             robot = Action.robot
-
+            us_fix_y(robot, sum_tol=12.0, gate=30.0, blend=0.3, max_heading=35.0)
+            wall_fix_y(robot)
             current_val = robot.frontY
             error_y = current_val - inner_self.target
             error_y = min(lookahead, max(-lookahead, error_y))
 
             target_angle = umath.degrees(umath.asin(error_y / lookahead))
             error_heading = wrap_angle(target_angle + robot.heading)
-    
+
             robot.steer_target = error_heading
             return False
     return DriveUsingOdomAction()
 
+def odom_by_dir(cw_y, ccw_y):
+    class OdomByDir(Action):
+        def on_start(inner_self):
+            if Action.robot.clockwise:
+                inner_self.act = drive_using_odom(-cw_y)
+            else:
+                inner_self.act = drive_using_odom(ccw_y)
+            inner_self.act.on_start()
+
+        def update(inner_self):
+            return inner_self.act.update()
+    return OdomByDir()
+
+
+def outer_wall_y(bot):
+    if abs(wrap_angle(bot.heading)) > 40:
+        return None
+    c = umath.cos(umath.radians(bot.heading))
+    if bot.clockwise:
+        d = bot.us_distL
+        if 3 < d < 60:
+            return d * c - 46.0
+    else:
+        d = bot.us_distR
+        if 3 < d < 60:
+            return 46.0 - d * c
+    return None
+
+
 def reset():
     class Reset(Action):
-        def __init__(inner_self):
-            super().__init__()
-            inner_self.timer = StopWatch()
-            inner_self.delay_started = False
-            inner_self.gyro_reset_called = False
-        def update(inner_self): 
-            global is_turning_now
+        def update(inner_self):
             X, Y = Action.robot.X, Action.robot.Y
+            y_wall = outer_wall_y(Action.robot)
+            if y_wall is not None and abs(y_wall - Y) < 20:
+                Action.robot.telemetry.set_live("Reset Y fix: ", [int(Y), int(y_wall)], "MAGENTA")
+                Y = y_wall
             if Action.robot.clockwise:
                 _X = Y - 100
                 _Y = 100 - X
@@ -132,9 +169,8 @@ def reset():
                 _Y = X - 100
                 Action.robot.gyro_zero -= Action.robot.turn_angle
             Action.robot.turn_counter += 1
+            Action.robot.slot_counter = 0
             Action.robot.X, Action.robot.Y = _X, _Y
-            
-            is_turning_now = True 
             return True
     return Reset()
 
@@ -145,6 +181,7 @@ def stop():
             Action.robot.drive_motor.stop()
             return True
     return StopAction()
+
 
 def qual_reset():
     class QualResetAction(Action):
@@ -158,27 +195,456 @@ def qual_reset():
                 robot.gyro_zero -= robot.turn_angle
                 dist = robot.us_distR
                 robot.Y = -dist / 1.81
-            
+
             robot.X = (dist + 4) - 150
-          
+
             robot.turn_counter = 1
-            
+            robot.slot_counter = 0
+
             return True
     return QualResetAction()
 
-def camera_drive():
+def us_fix_y(bot, us_sum=92.0, sum_tol=8.0, gate=10.0, blend=0.1, max_heading=12.0):
+    if abs(bot.heading) > max_heading:
+        return 0
+    dl, dr = bot.us_distL, bot.us_distR
+    if not (3 < dl < 95 and 3 < dr < 95):
+        return 0
+    c = umath.cos(umath.radians(bot.heading))
+    if abs((dl + dr) * c - us_sum) > sum_tol:
+        return 0
+    y_us = (dl - dr) / 2.0 * c
+    diff = y_us - bot.Y
+    if abs(diff) > gate:
+        return 0
+    step = diff * blend
+    bot.Y += step
+    bot.frontY += step
+    return step
+
+
+def wall_fix_y(bot, gate=15.0, blend=0.35):
+    y = outer_wall_y(bot)
+    if y is None:
+        return 0
+    diff = y - bot.Y
+    if abs(diff) > gate:
+        return 0
+    step = diff * blend
+    bot.Y += step
+    bot.frontY += step
+    return step
+
+
+def us_snap_y(bot, us_sum=92.0, sum_tol=10.0, gate=30.0, max_heading=8.0):
+    return us_fix_y(bot, us_sum=us_sum, sum_tol=sum_tol, gate=gate, blend=1.0, max_heading=max_heading)
+
+
+def us_y(bot, us_sum=92.0, sum_tol=12.0, max_heading=35.0):
+    if abs(bot.heading) > max_heading:
+        return None
+    dl, dr = bot.us_distL, bot.us_distR
+    if not (3 < dl < 95 and 3 < dr < 95):
+        return None
+    c = umath.cos(umath.radians(bot.heading))
+    if abs((dl + dr) * c - us_sum) > sum_tol:
+        return None
+    return (dl - dr) / 2.0 * c
+
+
+def camera_drive(end_x, swerve_cm=8, return_cm=40, outer_y=32, inner_y=28, look=15, exit_y=0, exit_cm=60,
+                 steer_max=45, settle_cm=8, clear_cm=22, min_return=16, bias0=4.0, bias_gain=0.8, bias_step=1.0,
+                 bias_max=10.0, laps_learn=4, safe_cm=20, mem_extra_cm=5, lead_cm=6, swerve_dist=12,
+                 mem_early_cm=6, slot=None, ret_max=None, wall_limit=33.0):
     class CameraDrive(Action):
-        def on_start(self):
-          camdata= camera.read(0)
-          a = drive_using_odom(21.25)
-          b = drive_using_odom(0)
-          c = drive_using_odom(-21.25)
-          if camdata != None:
-            if camdata[0]== 1:
-                return c.update
+        def on_start(inner_self):
+            bot = Action.robot
+            slot_n = getattr(bot, "slot_counter", 0) if slot is None else slot
+            bot.slot_counter = slot_n + 1
+            slot_use = slot_n
+            if not hasattr(bot, "pillar_memory"):
+                bot.pillar_memory = {}
+            key = (bot.turn_counter % laps_learn, slot_use)
+            inner_self.key = key
+            from_memory = bot.turn_counter > laps_learn and key in bot.pillar_memory
+            mem_x = None
+            if from_memory:
+                color, mem_x = bot.pillar_memory[key]
+                raw = None
             else:
-                return a.update
-          else:
-            return b.update  
-            return True
+                try:
+                    raw = fix_raw(bot.camera.read(0))
+                    color = raw[0] if raw else 0
+                except:
+                    raw = None
+                    color = 0
+
+            pend = getattr(bot, "pending", None)
+            bot.pending = None
+            pend_x = None
+            if (not from_memory) and pend:
+                color = pend[0]
+                pend_x = pend[1]
+
+            look_prev = getattr(bot, "look", None)
+            look_area = getattr(bot, "look_area", [0, 0, 0])
+            look_used_area = 0
+            if (not from_memory) and color == 0 and look_prev:
+                for i in range(len(look_prev)):
+                    if look_prev[i] != 0:
+                        color = look_prev[i]
+                        look_used_area = look_area[i] if i < len(look_area) else 0
+                        break
+            bot.look = [0, 0, 0]
+            bot.look_area = [0, 0, 0]
+
+            if color == 1:
+                direction = -1
+            elif color == 2:
+                direction = 1
+            else:
+                direction = 0
+
+            outer_sign = -1 if bot.clockwise else 1
+            if direction == 0:
+                side = 0
+            else:
+                side = direction * (outer_y if direction == outer_sign else inner_y)
+            inner_self.early = mem_early_cm if from_memory else 0
+
+            inner_self.side = side
+            pillar_dist = None
+            try:
+                if from_memory:
+                    if side != 0 and mem_x is not None:
+                        pillar_dist = mem_x - bot.frontX
+                else:
+                    area = raw[2] if raw else 0
+                    if (not area or area <= 0) and look_used_area > 0:
+                        area = look_used_area
+                    if side != 0 and pend_x is not None:
+                        pillar_dist = pend_x - bot.frontX
+                    elif side != 0 and area and area > 0:
+                        pillar_dist = 794.37 / umath.sqrt(area)
+                        if raw and len(raw) > 1 and raw[1] > 0 and raw[0] != 0:
+                            kk = umath.tan(umath.radians(35.4)) * (raw[1] - 160.0) / 160.0
+                            fwd = pillar_dist * umath.cos(umath.radians(wrap_angle(bot.heading)) + umath.atan(kk))
+                            pillar_dist = max(6.0, fwd)
+            except:
+                pillar_dist = None
+            if pillar_dist is not None and not (5 < pillar_dist < 120):
+                pillar_dist = None
+            inner_self.pillar_dist = pillar_dist
+            print("CamDrive", "MEM" if from_memory else "CAM", "key", key, "color", color,
+                  "mem_x", None if mem_x is None else int(mem_x), "frontX", int(bot.frontX),
+                  "pd", None if pillar_dist is None else int(pillar_dist), "tc", bot.turn_counter)
+            bot.telemetry.set_live("CamDrive src/key/col: ", [1 if from_memory else 0, key[0] * 10 + key[1], color], "CYAN")
+            inner_self.extra_cm = mem_extra_cm if from_memory else 0
+            if pillar_dist is not None:
+                bot.telemetry.set_live("Pillar X / end_x: ", [int(bot.frontX + pillar_dist), end_x], "CYAN")
+            if not from_memory and bot.turn_counter <= laps_learn:
+                bot.pillar_memory[key] = (color, bot.frontX + pillar_dist if pillar_dist is not None else None)
+            inner_self.exit_target = 0 if exit_y == 0 else (-exit_y if bot.clockwise else exit_y)
+            inner_self.span = return_cm if side != 0 else exit_cm
+            inner_self.start_x = bot.frontX
+            inner_self.learned = False
+            inner_self.snapped = False
+            if not hasattr(bot, "return_bias"):
+                bot.return_bias = bias0
+            bot.telemetry.set_live("CamDrive color/target: ", [color, side], "CYAN")
+
+        def update(inner_self):
+            bot = Action.robot
+            x = bot.frontX
+            returning = (end_x - x) < return_cm
+            blend = 0.4 if returning else 0.25
+            fix = us_fix_y(bot, sum_tol=12.0, gate=30.0, blend=blend, max_heading=30.0)
+            if (not inner_self.snapped) and x >= end_x - 2:
+                inner_self.snapped = True
+                us_fix_y(bot, sum_tol=14.0, gate=35.0, blend=1.0, max_heading=35.0)
+            wall_fix_y(bot)
+            bot.telemetry.set_live("US fix (step mm, sumLR): ",
+                                   [int(fix * 10), int(bot.us_distL + bot.us_distR)], "MAGENTA")
+
+            pd = inner_self.pillar_dist
+            if pd is None:
+                ramp_in = (x - inner_self.start_x) / swerve_cm
+                ramp_out = (end_x - settle_cm - x) / return_cm
+            else:
+                pds = pd + inner_self.early
+                swerve_len = min(max(swerve_cm, pds - lead_cm), swerve_dist + inner_self.early)
+                begin_x = inner_self.start_x + max(0.0, pds - lead_cm - swerve_len)
+                ramp_in = (x - begin_x) / swerve_len
+                ret_end = end_x - settle_cm
+                ex = inner_self.extra_cm
+                want = inner_self.start_x + pd + clear_cm + ex
+                earliest = inner_self.start_x + pd + safe_cm + ex
+                ret_start = max(earliest, min(want, ret_end - min_return))
+                ret_len = max(8, min(return_cm if ret_max is None else ret_max, ret_end - ret_start))
+                ramp_out = (ret_start + ret_len - x) / ret_len
+            k = max(0, min(1, ramp_in, ramp_out))
+            w = 1 - max(0, min(1, (end_x - x) / inner_self.span))
+            target = inner_self.side * k + inner_self.exit_target * w
+
+            if inner_self.side != 0:
+                base_target = target
+                ret_w = 1 - max(0, min(1, ramp_out))
+                sgn = 1 if inner_self.side > 0 else -1
+                target -= sgn * bot.return_bias * ret_w
+
+                if (not inner_self.learned) and x >= end_x - 2:
+                    inner_self.learned = True
+                    y_real = us_y(bot)
+                    if y_real is None:
+                        bot.return_bias = min(bias_max, bot.return_bias + bias_step)
+                    else:
+                        short = (y_real - base_target) * sgn
+                        bot.return_bias = max(bias0, min(bias_max, bot.return_bias + bias_gain * short))
+                    bot.telemetry.set_live("Return bias: ", int(bot.return_bias * 10) / 10, "MAGENTA")
+
+            o_sign = -1 if bot.clockwise else 1
+            if target * o_sign > wall_limit:
+                target = o_sign * wall_limit
+            err = min(look, max(-look, bot.frontY - target))
+            ang = umath.degrees(umath.asin(err / look))
+            st = wrap_angle(ang + bot.heading)
+            bot.steer_target = max(-steer_max, min(steer_max, st))
+
+            bot.telemetry.set_live("CamDrive Y/target/steer: ",
+                                   [int(bot.frontY), int(target), int(bot.steer_target)], "CYAN")
+            return False
     return CameraDrive()
+
+
+def back_off(cm=15.0, dc=30, k=2, max_ms=5000):
+    class BackOff(Action):
+        def on_start(inner_self):
+            bot = Action.robot
+            inner_self.enc0 = bot.drive_motor.angle()
+            inner_self.timer = StopWatch()
+
+        def update(inner_self):
+            bot = Action.robot
+            back_cm = abs(bot.drive_motor.angle() - inner_self.enc0) / bot.coef
+            if back_cm >= cm or inner_self.timer.time() > max_ms:
+                bot.drive_motor.stop()
+                bot.steer_target = 0
+                us_snap_y(bot)
+                return True
+            h = wrap_angle(bot.heading)
+            bot.steer_target = max(-35, min(35, -k * h))
+            bot.drive_motor.dc(-dc)
+            return False
+    return BackOff()
+
+
+def seen_here(bot):
+    return getattr(bot, "seen_here", False)
+
+
+def have_pillar(bot):
+    return getattr(bot, "pending", None) is not None
+
+
+def mem_has(slot, laps_learn=4):
+    def cond(bot):
+        rec = getattr(bot, "pillar_memory", {}).get((bot.turn_counter % laps_learn, slot))
+        return bool(rec) and rec[0] in (1, 2)
+    return cond
+
+
+def branch(cond, then_actions, else_actions):
+    class Branch(Action):
+        def on_start(inner_self):
+            chosen = then_actions if cond(Action.robot) else else_actions
+            print("Branch", "A" if chosen is then_actions else "B")
+            inner_self.inner = SequentialAction(list(chosen))
+
+        def update(inner_self):
+            return inner_self.inner._safe_update()
+    return Branch()
+
+
+def straighten_stop(x_stop, tol=5, max_back=25, back_dc=30, fwd_dc=40, max_ms=7000, k=2):
+    class StraightenStop(Action):
+        def on_start(inner_self):
+            bot = Action.robot
+            inner_self.timer = StopWatch()
+            inner_self.enc0 = bot.drive_motor.angle()
+            inner_self.phase = 1 if abs(wrap_angle(bot.heading)) > tol else 2
+            inner_self.moving_fwd = False
+            if inner_self.phase == 1:
+                bot.drive_motor.dc(-back_dc)
+
+        def update(inner_self):
+            bot = Action.robot
+            h = wrap_angle(bot.heading)
+
+            if inner_self.phase == 1:
+                back_cm = abs(bot.drive_motor.angle() - inner_self.enc0) / bot.coef
+                if abs(h) <= tol or back_cm >= max_back or inner_self.timer.time() > max_ms:
+                    inner_self.phase = 2
+                    inner_self.timer = StopWatch()
+                    bot.drive_motor.stop()
+                    bot.steer_target = 0
+                    return False
+                bot.steer_target = -k * h
+                return False
+
+            if bot.frontX > x_stop or inner_self.timer.time() > max_ms:
+                bot.drive_motor.run(0)
+                bot.drive_motor.stop()
+                us_snap_y(bot)
+                bot.telemetry.set_live("Straighten (angle): ", int(h), "MAGENTA")
+                return True
+            if not inner_self.moving_fwd:
+                bot.drive_motor.dc(fwd_dc)
+                inner_self.moving_fwd = True
+            us_fix_y(bot)
+            bot.steer_target = wrap_angle(h)
+            return False
+    return StraightenStop()
+
+
+def look_cells(angle=30, creep_dc=30, back_dc=30, k=2, max_ms=6000, max_back_cm=14.0):
+    class LookCells(Action):
+        def on_start(inner_self):
+            bot = Action.robot
+            side = 1 if bot.clockwise else -1
+            inner_self.sides = [side, -side]
+            inner_self.idx = 0
+            inner_self.state = "straight"
+            inner_self.timer = StopWatch()
+            inner_self.n_straight = 0
+            inner_self.h_ref = wrap_angle(bot.heading)
+            inner_self.enc0 = bot.drive_motor.angle()
+            bot.look = [0, 0, 0]
+            bot.look_area = [0, 0, 0]
+            bot.seen_here = False
+
+        def sample(inner_self, bot, h, side):
+            if (h - inner_self.h_ref) * side >= 0.6 * angle:
+                raw = fix_raw(bot.camera.read(0))
+                c = raw[0]
+                if c != 0:
+                    i = inner_self.idx + 1
+                    bot.look[i] = c
+                    if len(raw) > 2 and raw[2] > bot.look_area[i]:
+                        bot.look_area[i] = raw[2]
+
+        def finish(inner_self):
+            bot = Action.robot
+            bot.drive_motor.stop()
+            bot.steer_target = 0
+            bot.seen_here = any(c != 0 for c in bot.look)
+            print("Look", bot.look)
+            bot.telemetry.set_live("Look: ", bot.look, "MAGENTA")
+            return True
+
+        def update(inner_self):
+            bot = Action.robot
+            h = wrap_angle(bot.heading)
+
+            if inner_self.state == "straight":
+                if inner_self.n_straight == 0:
+                    us_snap_y(bot)
+                raw = fix_raw(bot.camera.read(0))
+                c = raw[0]
+                if c != 0 and bot.look[0] == 0:
+                    bot.look[0] = c
+                    bot.look_area[0] = raw[2] if len(raw) > 2 else 0
+                inner_self.n_straight += 1
+                if inner_self.n_straight >= 4:
+                    inner_self.state = "go"
+                    inner_self.timer = StopWatch()
+                return False
+
+            side = inner_self.sides[inner_self.idx]
+
+            if inner_self.state == "go":
+                back_cm = abs(bot.drive_motor.angle() - inner_self.enc0) / bot.coef
+                if (h - inner_self.h_ref) * side >= angle or back_cm >= max_back_cm or inner_self.timer.time() > max_ms:
+                    bot.drive_motor.stop()
+                    bot.steer_target = 0
+                    inner_self.sample(bot, h, side)
+                    inner_self.state = "back"
+                    inner_self.timer = StopWatch()
+                    return False
+                inner_self.sample(bot, h, side)
+                bot.steer_target = side * 35
+                bot.drive_motor.dc(-creep_dc)
+                return False
+
+            if h * side <= 1.5 or inner_self.timer.time() > max_ms:
+                bot.drive_motor.stop()
+                bot.steer_target = 0
+                inner_self.idx += 1
+                if bot.look[inner_self.idx] != 0 or inner_self.idx >= len(inner_self.sides):
+                    return inner_self.finish()
+                inner_self.state = "go"
+                inner_self.enc0 = bot.drive_motor.angle()
+                inner_self.timer = StopWatch()
+                return False
+            inner_self.sample(bot, h, side)
+            bot.drive_motor.dc(back_dc)
+            bot.steer_target = max(-35, min(35, 4 * h))
+            return False
+    return LookCells()
+
+def approach_pillar(target_dist=17, max_fwd=16.0, dc=30, max_ms=4000, miss_limit=6):
+    class ApproachPillar(Action):
+        def on_start(inner_self):
+            bot = Action.robot
+            inner_self.enc0 = bot.drive_motor.angle()
+            inner_self.timer = StopWatch()
+            inner_self.misses = 0
+            inner_self.seen = False
+            inner_self.moving = False
+            bot.pending = None
+
+        def finish(inner_self):
+            bot = Action.robot
+            bot.drive_motor.stop()
+            bot.steer_target = 0
+            return True
+
+        def update(inner_self):
+            bot = Action.robot
+            fwd_cm = (bot.drive_motor.angle() - inner_self.enc0) / bot.coef
+            if fwd_cm >= max_fwd or inner_self.timer.time() > max_ms:
+                return inner_self.finish()
+            h0 = wrap_angle(bot.heading)
+            try:
+                raw = fix_raw(bot.camera.read(0))
+                color = raw[0] if raw else 0
+                area = raw[2] if raw else 0
+            except:
+                color, area = 0, 0
+            if color == 0 or not area or area <= 0:
+                inner_self.misses += 1
+                if inner_self.seen and inner_self.misses >= miss_limit:
+                    return inner_self.finish()
+            else:
+                if not inner_self.seen:
+                    hmm = raw[3] if len(raw) > 3 else -1
+                    print("Sign: цвет по правилу", color, "H мм", hmm, "СЮРПРИЗ" if is_modified(raw) else "обычный")
+                    bot.telemetry.set_live("Sign color/H mm: ", [color, hmm], "YELLOW")
+                inner_self.seen = True
+                bot.seen_here = True
+                inner_self.misses = 0
+                dist = 794.37 / umath.sqrt(area)
+                fwd = dist
+                if len(raw) > 1 and raw[1] > 0:
+                    kk = umath.tan(umath.radians(35.4)) * (raw[1] - 160.0) / 160.0
+                    fwd = max(5.0, dist * umath.cos(umath.radians(h0) + umath.atan(kk)))
+                bot.pending = (color, bot.frontX + fwd)
+                bot.telemetry.set_live("Approach dist: ", int(dist), "CYAN")
+                if dist <= target_dist:
+                    return inner_self.finish()
+            h = wrap_angle(bot.heading)
+            bot.steer_target = max(-35, min(35, 2 * h))
+            if not inner_self.moving:
+                bot.drive_motor.dc(dc)
+                inner_self.moving = True
+            return False
+    return ApproachPillar()
