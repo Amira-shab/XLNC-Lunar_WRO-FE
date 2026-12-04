@@ -7,8 +7,11 @@ from Telemetry import Telemetry
 from pybricks.parameters import Port
 print("\x1b[H\x1b[2J", end="")
 
+# Turn on the surprise-rule handling (a sign of modified height is detected and its color is flipped)
 enable_surprise(True)
 
+# Hub ports: D = drive motor, C = steering motor, B = color sensor (floor lines),
+# F = OpenMV camera, A / E = left / right ultrasonic sensors
 dMotor = Port.D
 sMotor = Port.C
 color = Port.B
@@ -17,51 +20,71 @@ leftUltrasonic = Port.A
 rightUltrasonic = Port.E
 telemetry = Telemetry(100)
 
+# Create the robot and share it with all actions (they reach it through Action.robot)
 myrobot = Robot(telemetry, dMotor, sMotor, camera, color, leftUltrasonic, rightUltrasonic)
 Action.set_robot(myrobot)
 
 
+# START: drive straight at full speed until the color sensor sees the first corner line (this also decides
+# clockwise / counter-clockwise), steer to the lane offset until X > 85, then set the position with qual_reset()
 start_sequence = [
     set_speed(100),
     ConditionAction(drive_using_odom(0), check_color()),
     ConditionAction(odom_by_dir(-28, 28), check_coor("X", 85)),
     qual_reset()
 ]
+# ROUTE: one block per straight (11 straights after the start). Every block ends with a corner: drive to X > 85
+# on the corner line, then reset() converts the coordinates for the next straight.
+# The first 4 straights (lap 1) learn where the pillars are; the remaining ones replay them from memory.
 route_sequence = []
 for i in range(11):
+    # LAP 1 (learning): look at every pillar position with the camera
     if i < 4:
         route_sequence.extend([
+            # Slot 0 pillar zone: drive along the lane center up to X = -83, stop straight, then look for a pillar
+            # (look_cells = peek into the neighbouring cells, approach_pillar = creep up until it is measured,
+            # back_off = reverse a bit for a run-up if a pillar was found)
             ConditionAction(drive_using_odom(0), check_coor("X", -83)),
             straighten_stop(-83),
             look_cells(),
             approach_pillar(),
             branch(have_pillar, [back_off()], []),
             set_speed(100),
+            # Layout rule: pillars are either at slots 0 and 2 (outer ones) or only at slot 1 (middle).
+            # If a pillar was seen at slot 0 -> branch A (two outer pillars), otherwise -> branch B (middle pillar).
             branch(seen_here,
                 [
+                    # Branch A: go around the slot 0 pillar until X = 10, then stop straight and look at slot 2
                     ConditionAction(camera_drive(end_x=10, slot=0, ret_max=70, settle_cm=14), check_coor("X", 10)),
                     straighten_stop(15),
                     look_cells(),
                     approach_pillar(),
                     branch(have_pillar, [back_off()], []),
                     set_speed(100),
+                    # Go around the slot 2 pillar and keep driving until the color sensor sees the corner line;
+                    # exit_y = 20 moves the robot to the line used for the corner
                     ConditionAction(camera_drive(end_x=80, slot=2, exit_y=20, return_cm=37, ret_max=70), check_color()),
                 ],
                 [
+                    # Branch B: nothing at slot 0, so drive to the middle slot (X = -35) and look for a pillar there
                     ConditionAction(drive_using_odom(0), check_coor("X", -35)),
                     straighten_stop(-35),
                     look_cells(),
                     approach_pillar(),
                     branch(have_pillar, [back_off()], []),
                     set_speed(100),
+                    # Go around the middle pillar (if there is one) up to the corner line
                     ConditionAction(camera_drive(end_x=80, slot=1, exit_y=20, return_cm=37, ret_max=70), check_color()),
                 ]),
+            # Corner: follow the line Y = 33 up to X = 85, then convert the coordinates (reset)
             ConditionAction(drive_using_odom(33), check_coor("X", 85)),
             reset()
         ])
+    # LAPS 2-3 (replay): no looking or stopping, the pillars come from the memory saved in lap 1
     else:
         route_sequence.extend([
             set_speed(100),
+            # Remembered pillar at slot 0 -> two outer pillars, otherwise only the middle slot
             branch(mem_has(0),
                 [
                     ConditionAction(camera_drive(end_x=0, slot=0, ret_max=70, settle_cm=12), check_coor("X", 0)),
@@ -73,6 +96,7 @@ for i in range(11):
             ConditionAction(drive_using_odom(33), check_coor("X", 85)),
             reset()
         ])
+# FINISH: after the last corner drive back along the lane center to X = -30 and stop
 finish_sequence = [
     ConditionAction(
         action = drive_using_odom(0, True),
@@ -80,8 +104,11 @@ finish_sequence = [
     stop()
 ]
 
+# The whole run as one list of actions (followed by the parking maneuver from Parking.py)
 final_qual_path = start_sequence + route_sequence + finish_sequence + park_sequence()
 
+# Two things run together: the route (one action after another) and the background actions that
+# never finish: sensor reading, odometry, steering, camera reading and telemetry
 actions = [
     SequentialAction(final_qual_path),
     ParallelAction([
@@ -93,6 +120,7 @@ actions = [
     ])
 ]
 
+# Main loop: call update() on every action over and over; finished ones are removed
 while actions:
     for action in actions[:]:
         if action.update():
