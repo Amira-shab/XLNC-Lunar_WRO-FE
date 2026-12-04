@@ -3,40 +3,48 @@ from pybricks.pupdevices import Motor, ColorSensor, UltrasonicSensor
 from pybricks.iodevices import PUPDevice
 from pybricks.parameters import Port, Axis, Direction
 
+
+# Holds the robot's hardware (hub, motors, sensors) and its shared state
+# (position, heading, sensor readings). Every Action reaches it through Action.robot.
 class Robot:
+    # Dmotor/Smotor: drive and steering motor ports, Camera: OpenMV port,
+    # Color: color sensor port, USleft/USright: ultrasonic sensor ports.
     def __init__(self, telemetry, Dmotor, Smotor, Camera, Color, USleft, USright):
-        self.heading = 0
-        self.gyro_zero = 0
-        self.us_distL = 0
-        self.us_distR = 0
-        self.frontX = 0
+        # --- Pose and sensor state (updated continuously by the sensor/odometry actions) ---
+        self.heading = 0            # current heading in degrees, 0 = along the straight, positive = clockwise
+        self.gyro_zero = 0          # gyro reading that counts as heading 0 (shifted at every corner)
+        self.us_distL = 0           # left ultrasonic distance, cm
+        self.us_distR = 0           # right ultrasonic distance, cm
+        self.frontX = 0             # X/Y of the front of the robot (used for obstacle checks)
         self.frontY = 0
-        self.X = 0
+        self.X = 0                  # X/Y of the robot's reference point on the field, cm
         self.Y = 0
-        self.clockwise = None 
-        self.turn_counter = 0
-        self.camdata = [0,0,0,0]
+        self.clockwise = None       # driving direction: True = clockwise, False = counter-clockwise, None = unknown yet
+        self.turn_counter = 0       # number of corners passed so far
+        self.camdata = [0,0,0,0]    # last raw packet from the camera
         self.obstacle = (0,0)
         self.color_check = 0
         self.is_orange = 0
-        self.turn_angle = 90
+        self.turn_angle = 90        # how much the heading changes at every corner
         self.aimx = 20
         self.error = 0
         self.speed = 700
-        self.enc_change = 0
-        self.enc_old = 0
-        self.steer_target = 0
+        self.enc_change = 0         # drive motor encoder change since the last odometry step
+        self.enc_old = 0            # previous drive motor encoder value
+        self.steer_target = 0       # requested steering angle, applied by steer_action
 
         self.hub = PrimeHub(front_side=Axis.Y, top_side=-Axis.X)
 
+        # Wait until the gyro is ready, then beep to show the hub is initialised
         while(not self.hub.imu.ready()):
             pass
         self.hub.speaker.beep(100)
 
         self.telemetry = telemetry
-        self.robot_length = 25
+        self.robot_length = 25      # cm
         self.obstacle = []
 
+        # Drive motor with raised speed / acceleration / torque limits
         self.drive_motor = Motor(Dmotor)
         self.drive_motor.reset_angle(0)
         self.drive_motor.control.limits(1500,1000,263)
@@ -50,13 +58,14 @@ class Robot:
         if (Color != None):
             self.color_sensor = ColorSensor(Color)
             self.hsv = self.color_sensor.hsv()
-            
 
-        self.coef = 42.8
 
+        self.coef = 42.8            # drive motor encoder degrees per 1 cm of travel
+
+        # Steering motor with its own PID gains
         self.steer_motor = Motor(Smotor, Direction.CLOCKWISE, [1, 1], True, 5)
         self.steer_motor.control.pid(3500, 1000, 300, 8, 15)
-        self.steer_limit = 40
+        self.steer_limit = 40       # maximum steering angle in either direction
         self.current = 600
 
         self.finish_zone = [20, 0, 2]
