@@ -150,7 +150,7 @@ Instead of blocking `sleep()` calls that halt sensor updates, our Pybricks contr
 * **Lazy Initialization & Hooks:** Every `Action` runs `on_start()` once before its first `update()` via `_safe_update()`, allowing target coordinates and memory slots to be captured dynamically at the moment a step begins.
 * **Concurrent Telemetry & Odometry:** `odometry_action` integrates encoder ticks (`coef = 42.8`) with gyro heading (`gyro.heading() - gyro_zero`) to track both hub coordinates (`X`, `Y`) and front-axle coordinates (`frontX`, `frontY`), while `Telemetry` renders live status values in the terminal.
 
-### 4.2 Qualification (Open) Round Logic (`Open.py`)
+### 4.2 Qualification (Open) Round Logic (`opening_round`)
 
 In the Qualification Round (`Open.py`), the robot first drives straight along the center line (`drive_using_odom(0)`) until `check_color()` reads a boundary line in HSV space (`s > 35`, hue threshold `180 < h < 260`) and determines whether the run is clockwise or counter-clockwise. Once the direction is locked in, `qual_reset()` initializes odometry and `gyro_zero` from the outer ultrasonic sensor (`us_distL` or `us_distR`), and the robot shifts closer to the outer wall (`drive_using_odom(30, True)`) so it avoids collisions even if inner walls are shifted or corridor dimensions vary.
 
@@ -194,7 +194,7 @@ for i in range(11):
         reset()
     ])
 ```
-### 4.3 Obstacle Challenge Logic (`main2.py`)
+### 4.3 Obstacle Challenge Logic (`obstacle_round`)
 
 In the Obstacle Challenge (`main2.py`), the robot first reads the initial track line with `check_color()` to determine the travel direction, advances along the corridor via `odom_by_dir(-28, 28)` to `X = 85`, and initializes odometry and `gyro_zero` with `qual_reset()`. Before each straight scanning section, the robot rounds the corner with a wide arc (`drive_using_odom(33)` toward `X = 85` followed by `reset()`) so it has space to stabilize its heading, align laterally, and enter the next straight segment centered.
 
@@ -239,5 +239,5 @@ Our current codebase addresses real-world failure modes on the competition mat b
 Our repository organizes visual documentation, mechanical schematics, and MicroPython/Pybricks control modules so the complete robot setup can be reviewed and reproduced cleanly.
 
 * **Documentation & Media (`docs/`):** Stores team photos, V1 and V2 robot photos, suspension and steering references, custom soldering visuals, and camera framing assets.
-* **Source Modules (`src/`):** Separates robot initialization (`Robot.py`), non-blocking action primitives (`Action.py`), sensor and telemetry loops (`Sensors.py`, `Telemetry.py`), motion routines (`Movements.py`), and round entry points (`Open.py`, `main2.py`)
+* **Source Modules (`src/`):** Separates robot initialization (`Robot`), non-blocking action primitives (`Action`), sensor and telemetry loops (`Sensors`, `Telemetry`), motion routines (`movements`), and round entry points (`opening_round`, `obstacle_round`)
 
